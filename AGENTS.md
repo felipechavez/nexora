@@ -1,0 +1,78 @@
+# Nexora
+
+Aplicación tipo Discord: chat de texto, voz y pantalla compartida.
+
+**Estado:** aún no hay código. La arquitectura y las fases están en [plan-arquitectura-y-fases.md](plan-arquitectura-y-fases.md); léelo antes de proponer diseño o dependencias.
+
+## Arquitectura prevista
+
+| Carpeta | Contenido |
+|---|---|
+| `api/` | ASP.NET Core + SignalR: auth, servidores, canales, mensajes, permisos |
+| `web/` | Cliente web en TypeScript + SDK JS de LiveKit |
+| `infra/` | docker-compose: API, base de datos, Redis, MinIO, LiveKit |
+
+- Los medios (voz, video, pantalla) pasan siempre por LiveKit; no se implementa WebRTC propio.
+- El backend valida los permisos del canal y emite el token de LiveKit. El cliente nunca recibe la clave secreta.
+- Orden: web primero (texto → voz → pantalla); escritorio después.
+
+**Sin decidir:** PostgreSQL o SQL Server, React o Svelte, Tauri o Electron. No elijas por tu cuenta: pregunta.
+
+## Git: solo lectura
+
+Los agentes **no pueden hacer commit ni push**. Esos comandos los ejecuta siempre el usuario.
+
+- Permitido: `git status`, `git diff`, `git log`, `git show`, `git blame`.
+- Bloqueado: `commit`, `push` y lo que crea commits o mueve referencias por otra vía (`merge`, `rebase`, `cherry-pick`, `revert`, `am`, `pull`, etc.).
+- Si un comando se bloquea, no busques un rodeo (alias, scripts, otra shell). Entrega el comando al usuario.
+- Para preparar un commit, el usuario ejecuta `/commit`, que solo muestra los comandos.
+
+El bloqueo está en `.claude/settings.json` y `.claude/hooks/block-git-write.mjs`. No los modifiques salvo petición expresa del usuario.
+
+## Hooks de git
+
+Se aplican a todos los commits, también a los del usuario. Requieren Node y se activan una vez por clon:
+
+```
+git config core.hooksPath .githooks
+```
+
+- `commit-msg` rechaza los mensajes que no sigan [Conventional Commits](https://www.conventionalcommits.org/es/v1.0.0/): `tipo(ámbito opcional): descripción`. Tipos: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
+- `pre-commit` rechaza los cambios con credenciales o PII.
+
+No uses ni propongas `--no-verify`, ni cambies `core.hooksPath`. Si modificas los hooks, ejecuta `node --test .githooks/tests/hooks.test.mjs`.
+
+## Credenciales y PII
+
+- Nunca escribas credenciales en el repositorio, ni siquiera de desarrollo: usa variables de entorno y un `.env.example` con valores vacíos o `changeme`.
+- Usa solo datos ficticios en código, pruebas, semillas y documentación: `usuario@example.com`, nombres inventados.
+- No registres en logs contraseñas, tokens, correos, teléfonos ni contenido de mensajes. Identifica a los usuarios por su ID interno.
+- Las respuestas de la API incluyen solo los campos que el cliente necesita.
+- Revisa el repositorio completo con `node .githooks/scan-leaks.mjs --all`. El escáner no reconoce nombres ni direcciones: eso se revisa a mano.
+- `scan-ignore: motivo` exime una línea. Los agentes solo lo añaden con permiso del usuario.
+- Si encuentras una credencial real, avisa al usuario para que la revoque y no repitas su valor.
+
+## Agentes
+
+| Agente | Modelo | Función |
+|---|---|---|
+| `explorador` | Haiku | Busca y lee archivos. No modifica nada |
+| `implementador` | Sonnet, esfuerzo medio | Escribe código y ejecuta pruebas |
+| `supervisor` | Sonnet, esfuerzo alto | Revisa el trabajo de los otros dos. No corrige |
+
+Flujo, coordinado por la sesión principal:
+
+1. `explorador` localiza el código relevante.
+2. `supervisor` verifica el informe si de él depende una decisión importante.
+3. `implementador` hace el cambio a partir de ese contexto.
+4. `supervisor` revisa el resultado. Pásale la petición original y los informes de ambos agentes, porque no ve sus conversaciones.
+5. Si responde `CAMBIOS REQUERIDOS`, vuelve al paso 3 con sus hallazgos. Tras dos rechazos, consulta al usuario.
+
+Los cambios triviales no necesitan el flujo completo.
+
+## Convenciones
+
+- Responde en español.
+- Haz solo lo pedido, sin refactorizaciones ni dependencias adicionales.
+- No afirmes que algo funciona sin haberlo ejecutado.
+- Cuando existan `api/`, `web/` o `infra/`, añade aquí sus comandos de compilación y pruebas.
