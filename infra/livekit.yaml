@@ -1,0 +1,8 @@
+# Configuración de LiveKit para desarrollo local. Las claves llegan por LIVEKIT_KEYS (ver docker-compose.yml).
+port: 7880
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+logging:
+  level: info

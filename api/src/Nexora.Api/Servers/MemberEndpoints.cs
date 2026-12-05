@@ -1,0 +1,90 @@
+using Microsoft.EntityFrameworkCore;
+using Nexora.Api.Common;
+using Nexora.Api.Data;
+
+namespace Nexora.Api.Servers;
+
+public sealed record ChangeRoleRequest(ServerRole? Role);
+public sealed record MemberResponse(Guid UserId, string DisplayName, ServerRole Role, DateTimeOffset JoinedAt);
+
+public static class MemberEndpoints
+{
+    public static void Map(IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup("/api/servers/{serverId:guid}/members").RequireAuthorization();
+        group.MapGet("", List);
+        group.MapDelete("/me", Leave);
+        group.MapPatch("/{userId:guid}", ChangeRole);
+        group.MapDelete("/{userId:guid}", Kick);
+    }
+
+    private static async Task<IResult> List(
+        Guid serverId, NexoraDbContext db, System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
+    {
+        var (_, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Member, ct);
+        if (error is not null) return error;
+
+        // Solo id, nombre visible y rol: nunca el correo de otros usuarios.
+        var members = await db.Members.AsNoTracking().Where(m => m.ServerId == serverId)
+            .Select(m => new MemberResponse(m.UserId, m.User.DisplayName, m.Role, m.JoinedAt))
+            .ToListAsync(ct);
+        // El rol se guarda como texto: se ordena en memoria (Owner, Admin, Member).
+        return Results.Ok(members.OrderByDescending(m => m.Role).ThenBy(m => m.DisplayName).ThenBy(m => m.UserId));
+    }
+
+    private static async Task<IResult> ChangeRole(
+        Guid serverId, Guid userId, ChangeRoleRequest request, NexoraDbContext db,
+        System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
+    {
+        var (_, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Owner, ct);
+        if (error is not null) return error;
+
+        if (request.Role is not (ServerRole.Admin or ServerRole.Member))
+        {
+            var errors = new ValidationErrors();
+            errors.Add("role", "El rol debe ser Admin o Member.");
+            return errors.ToResult();
+        }
+
+        var target = await db.Members.FirstOrDefaultAsync(m => m.ServerId == serverId && m.UserId == userId, ct);
+        if (target is null) return ApiResults.NotFound("El miembro no existe.");
+        if (target.Role == ServerRole.Owner) return ApiResults.BadRequest("No se puede cambiar el rol del propietario.");
+
+        target.Role = request.Role.Value;
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> Kick(
+        Guid serverId, Guid userId, NexoraDbContext db, System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
+    {
+        var (caller, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Admin, ct);
+        if (error is not null) return error;
+
+        if (userId == principal.GetUserId())
+            return ApiResults.BadRequest("No puedes expulsarte a ti mismo; usa abandonar el servidor.");
+
+        var target = await db.Members.FirstOrDefaultAsync(m => m.ServerId == serverId && m.UserId == userId, ct);
+        if (target is null) return ApiResults.NotFound("El miembro no existe.");
+
+        // El Owner expulsa a cualquiera; un Admin solo a Member.
+        if (caller!.Role != ServerRole.Owner && target.Role != ServerRole.Member)
+            return ApiResults.Forbidden();
+
+        db.Members.Remove(target);
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> Leave(
+        Guid serverId, NexoraDbContext db, System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
+    {
+        var (member, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Member, ct);
+        if (error is not null) return error;
+        if (member!.Role == ServerRole.Owner)
+            return ApiResults.Forbidden("El propietario no puede abandonar el servidor.");
+
+        await db.Members.Where(m => m.ServerId == serverId && m.UserId == member.UserId).ExecuteDeleteAsync(ct);
+        return Results.NoContent();
+    }
+}

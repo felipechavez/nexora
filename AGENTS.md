@@ -2,7 +2,7 @@
 
 Aplicación tipo Discord: chat de texto, voz y pantalla compartida.
 
-**Estado:** aún no hay código. La arquitectura y las fases están en [plan-arquitectura-y-fases.md](plan-arquitectura-y-fases.md); léelo antes de proponer diseño o dependencias.
+**Estado:** Fase 1 completada en `api/` e `infra/` (auth, servidores, canales, miembros, invitaciones, compose local); `web/` tiene el cliente de la Fase 1 (login, servidores, canales, invitaciones y miembros; sin chat). La arquitectura y las fases están en [plan-arquitectura-y-fases.md](plan-arquitectura-y-fases.md); léelo antes de proponer diseño o dependencias.
 
 ## Arquitectura prevista
 
@@ -16,7 +16,9 @@ Aplicación tipo Discord: chat de texto, voz y pantalla compartida.
 - El backend valida los permisos del canal y emite el token de LiveKit. El cliente nunca recibe la clave secreta.
 - Orden: web primero (texto → voz → pantalla); escritorio después.
 
-**Sin decidir:** PostgreSQL o SQL Server, React o Svelte, Tauri o Electron. No elijas por tu cuenta: pregunta.
+**Decidido:** PostgreSQL, React (Vite + TypeScript) y comunidad privada (grupo cerrado, roles simples).
+
+**Sin decidir:** Tauri o Electron. No elijas por tu cuenta: pregunta.
 
 ## Git: solo lectura
 
@@ -75,4 +77,7 @@ Los cambios triviales no necesitan el flujo completo.
 - Responde en español.
 - Haz solo lo pedido, sin refactorizaciones ni dependencias adicionales.
 - No afirmes que algo funciona sin haberlo ejecutado.
-- Cuando existan `api/`, `web/` o `infra/`, añade aquí sus comandos de compilación y pruebas.
+- Comandos:
+  - `api/`: `dotnet build api/Nexora.slnx` y `dotnet test api/Nexora.slnx`. Las pruebas usan Testcontainers: necesitan Docker en marcha.
+  - `infra/`: copia `infra/.env.example` a `infra/.env` (ignorado por git) y rellena los secretos; luego `docker compose -f infra/docker-compose.yml up -d --build` y `docker compose -f infra/docker-compose.yml down -v`.
+  - `web/` (desde `web/`, con Node 22): `npm ci`, `npm run build` (comprueba tipos y compila), `npm run lint` y `npm test` (Vitest). `npm run test:e2e` (Playwright, Chromium; requiere la API levantada con docker compose y `AUTH_COOKIE_SECURE=false` en `infra/.env`; ver README). `npm run dev` levanta Vite con proxy de `/api` y `/health` a `VITE_API_TARGET` (por defecto `http://localhost:8080`; ver `web/.env.example`).

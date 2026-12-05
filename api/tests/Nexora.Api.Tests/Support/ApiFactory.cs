@@ -1,0 +1,151 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Nexora.Api.Auth;
+using Nexora.Api.Data;
+using Nexora.Api.Servers;
+
+namespace Nexora.Api.Tests.Support;
+
+public static class Json
+{
+    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public static async Task<T> ReadAsync<T>(this HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<T>(Options))!;
+}
+
+/// <summary>API real contra un PostgreSQL real, con su propia base de datos.</summary>
+public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+{
+    public const string TestPass = "correct-horse-battery";
+
+    /// <summary>Configuración aplicada al arrancar. Se puede modificar antes de la primera petición.</summary>
+    public Dictionary<string, string?> Settings { get; } = new()
+    {
+        ["RateLimiting:Enabled"] = "false",
+        ["Database:MigrateOnStartup"] = "true",
+        ["Jwt:SigningKey"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
+    };
+
+    public async Task InitializeAsync() =>
+        Settings["ConnectionStrings:Default"] = await SharedPostgres.CreateDatabaseAsync();
+
+    Task IAsyncLifetime.DisposeAsync() => Task.CompletedTask;
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Production");
+        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(Settings));
+    }
+
+    public HttpClient CreateAnonymous() =>
+        CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+
+    public async Task<T> WithDbAsync<T>(Func<NexoraDbContext, Task<T>> action)
+    {
+        using var scope = Services.CreateScope();
+        return await action(scope.ServiceProvider.GetRequiredService<NexoraDbContext>());
+    }
+
+    public Task WithDbAsync(Func<NexoraDbContext, Task> action) =>
+        WithDbAsync<int>(async db => { await action(db); return 0; });
+
+    /// <summary>Crea un usuario directamente en la base de datos e inicia sesión por la API.</summary>
+    public async Task<Session> CreateUserAsync(string displayName = "Usuario")
+    {
+        var email = $"{Guid.NewGuid():N}@example.com";
+        using (var scope = Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+            var user = new User
+            {
+                Id = Guid.NewGuid(), UserName = email, Email = email,
+                DisplayName = displayName, CreatedAt = DateTimeOffset.UtcNow,
+            };
+            var result = await users.CreateAsync(user, TestPass);
+            Assert.True(result.Succeeded);
+        }
+        return await LoginAsync(email, TestPass);
+    }
+
+    public async Task<Session> LoginAsync(string email, string pass)
+    {
+        var http = CreateAnonymous();
+        var response = await http.PostAsJsonAsync("/api/auth/login", new { email, password = pass });
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        return await Session.FromAuthAsync(http, response);
+    }
+
+    public Task AddMemberAsync(Guid serverId, Session user, ServerRole role) =>
+        WithDbAsync(async db =>
+        {
+            db.Members.Add(new Member { ServerId = serverId, UserId = user.UserId, Role = role, JoinedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        });
+}
+
+public sealed record AuthBody(string AccessToken, int ExpiresIn, AuthUser User);
+public sealed record AuthUser(Guid Id, string DisplayName, string Email);
+
+public sealed class Session
+{
+    public required HttpClient Http { get; init; }
+    public required Guid UserId { get; init; }
+    public required string Email { get; init; }
+    public required string AccessToken { get; init; }
+    public required string RefreshCookie { get; init; }
+
+    public static async Task<Session> FromAuthAsync(HttpClient http, HttpResponseMessage response)
+    {
+        var body = await response.ReadAsync<AuthBody>();
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body.AccessToken);
+        return new Session
+        {
+            Http = http, UserId = body.User.Id, Email = body.User.Email,
+            AccessToken = body.AccessToken, RefreshCookie = RefreshCookieOf(response)!,
+        };
+    }
+
+    /// <summary>Valor de la cookie de refresh en una respuesta, o null si no la establece.</summary>
+    public static string? RefreshCookieOf(HttpResponseMessage response)
+    {
+        var header = SetCookieOf(response);
+        return header?.Split(';')[0].Split('=', 2)[1];
+    }
+
+    public static string? SetCookieOf(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Set-Cookie", out var values)
+            ? values.FirstOrDefault(v => v.StartsWith("nexora_refresh=", StringComparison.Ordinal))
+            : null;
+
+    public Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, object? body = null)
+    {
+        var request = new HttpRequestMessage(method, url);
+        if (body is not null) request.Content = JsonContent.Create(body, options: Json.Options);
+        return Http.SendAsync(request);
+    }
+
+    public Task<HttpResponseMessage> Get(string url) => SendAsync(HttpMethod.Get, url);
+    public Task<HttpResponseMessage> Post(string url, object? body = null) => SendAsync(HttpMethod.Post, url, body ?? new { });
+    public Task<HttpResponseMessage> Patch(string url, object body) => SendAsync(HttpMethod.Patch, url, body);
+    public Task<HttpResponseMessage> Delete(string url) => SendAsync(HttpMethod.Delete, url);
+
+    public static Task<HttpResponseMessage> RefreshWith(HttpClient http, string? cookie)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/refresh");
+        if (cookie is not null) request.Headers.Add("Cookie", $"nexora_refresh={cookie}");
+        return http.SendAsync(request);
+    }
+}
