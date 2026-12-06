@@ -46,11 +46,3 @@ web/e2e-capturas/
 .env
 .env.*
 !.env.example
-
-# Playwright (E2E del cliente web)
-test-results/
-playwright-report/
-blob-report/
-playwright/.cache/
-web/e2e/.auth/
-web/e2e-capturas/
