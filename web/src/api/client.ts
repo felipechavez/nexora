@@ -1,7 +1,9 @@
 import { ApiError } from "./errors";
 import { request } from "./http";
 import { setAccessToken } from "./session";
-import type { AuthResponse, Channel, ChannelType, Invite, Member, Role, Server } from "./types";
+import type {
+  AuthResponse, Channel, ChannelType, DownloadTarget, Invite, Member, Message, MessagePage, Role, Server, UnreadCount, UploadTarget,
+} from "./types";
 
 function startSession(auth: AuthResponse): AuthResponse {
   setAccessToken(auth.accessToken);
@@ -73,4 +75,37 @@ export const invitesApi = {
     request<void>(`/api/servers/${serverId}/invites/${inviteId}`, { method: "DELETE" }),
   accept: (code: string) =>
     request<Server>(`/api/invites/${encodeURIComponent(code)}/accept`, { method: "POST" }),
+};
+
+const channelPath = (serverId: string, channelId: string) => `/api/servers/${serverId}/channels/${channelId}`;
+
+export const messagesApi = {
+  list: (serverId: string, channelId: string, before?: string, limit = 50) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (before) query.set("before", before);
+    return request<MessagePage>(`${channelPath(serverId, channelId)}/messages?${query}`);
+  },
+  create: (serverId: string, channelId: string, content: string, attachmentIds: string[] = []) =>
+    request<Message>(`${channelPath(serverId, channelId)}/messages`, {
+      method: "POST", body: attachmentIds.length > 0 ? { content, attachmentIds } : { content },
+    }),
+  edit: (serverId: string, channelId: string, messageId: string, content: string) =>
+    request<Message>(`${channelPath(serverId, channelId)}/messages/${messageId}`, { method: "PATCH", body: { content } }),
+  remove: (serverId: string, channelId: string, messageId: string) =>
+    request<void>(`${channelPath(serverId, channelId)}/messages/${messageId}`, { method: "DELETE" }),
+};
+
+export const attachmentsApi = {
+  prepare: (serverId: string, channelId: string, fileName: string, contentType: string, size: number) =>
+    request<UploadTarget>(`${channelPath(serverId, channelId)}/attachments`, {
+      method: "POST", body: { fileName, contentType, size },
+    }),
+  download: (serverId: string, channelId: string, attachmentId: string) =>
+    request<DownloadTarget>(`${channelPath(serverId, channelId)}/attachments/${attachmentId}`),
+};
+
+export const readApi = {
+  markRead: (serverId: string, channelId: string, messageId: string) =>
+    request<void>(`${channelPath(serverId, channelId)}/read`, { method: "PUT", body: { messageId } }),
+  unread: (serverId: string) => request<UnreadCount[]>(`/api/servers/${serverId}/unread`),
 };

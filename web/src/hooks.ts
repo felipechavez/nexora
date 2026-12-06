@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError } from "./api/errors";
 
 export interface Loaded<T> {
   data: T | null;
@@ -50,6 +51,10 @@ export function useLoad<T>(load: () => Promise<T>, key: string): Loaded<T> {
   };
 }
 
+export const RATE_LIMIT_TEXT = "Estás haciendo demasiadas acciones seguidas. Espera unos segundos e inténtalo de nuevo.";
+
 export function errorText(error: unknown): string {
+  // 429: crear, editar o borrar mensajes y pedir subidas tienen límite propio.
+  if (error instanceof ApiError && error.status === 429) return RATE_LIMIT_TEXT;
   return error instanceof Error ? error.message : "Ha ocurrido un error inesperado.";
 }

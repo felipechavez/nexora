@@ -3,9 +3,12 @@ import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-route
 import { serversApi } from "../api/client";
 import type { Server } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { UnreadProvider, useUnread } from "../chat/UnreadContext";
+import { formatCount, serverTotals } from "../chat/unread";
 import { Alert } from "../components/Alert";
 import { NameDialog } from "../components/Dialogs";
 import { useLoad } from "../hooks";
+import { RealtimeProvider, useRealtime, useRealtimeEvent } from "../realtime/RealtimeContext";
 import { ServersContext, type ServersValue } from "./ServersContext";
 
 /** Ruta protegida: sin sesión redirige a /login; con sesión monta la carcasa. */
@@ -14,12 +17,38 @@ export function AppLayout() {
   const location = useLocation();
   if (status === "loading") return <p className="splash" role="status">Cargando…</p>;
   if (status === "anonymous") return <Navigate to="/login" replace state={{ from: location.pathname }} />;
-  return <Shell />;
+  // La conexión de tiempo real vive mientras haya sesión: al cerrarla, esta carcasa se desmonta y la detiene.
+  return (
+    <RealtimeProvider>
+      <Shell />
+    </RealtimeProvider>
+  );
+}
+
+/** Servidor en la columna de la izquierda, con su insignia de menciones (suma de todos sus canales). */
+function RailServer({ server }: { server: Server }) {
+  const { unread } = useUnread();
+  const totals = serverTotals(unread, server.id);
+  return (
+    <li>
+      <NavLink to={`/servers/${server.id}`} className={`rail-item${totals.unread > 0 ? " has-unread" : ""}`} aria-label={server.name} title={server.name}>
+        {server.name.trim().charAt(0).toUpperCase()}
+        {totals.unread > 0 && (
+          <span className="visually-hidden">
+            {totals.unread} sin leer{totals.mentions > 0 ? `, ${totals.mentions} menciones` : ""}
+          </span>
+        )}
+        {totals.mentions > 0 && <span className="rail-badge" data-testid="server-mention-badge" aria-hidden="true">{formatCount(totals.mentions)}</span>}
+      </NavLink>
+    </li>
+  );
 }
 
 /** Carcasa de la app autenticada: columna de servidores y contenido de la ruta. */
 function Shell() {
   const { user, logout } = useAuth();
+  const { status } = useRealtime();
+  const [notice, setNotice] = useState<string | null>(null);
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
@@ -40,54 +69,78 @@ function Shell() {
     [data, reload, setData],
   );
 
+  const serversRef = value.servers;
+  const leave = (serverId: string, text: (name: string) => string) => {
+    const server = serversRef.find((s) => s.id === serverId);
+    if (!server) return;
+    value.remove(serverId);
+    setNotice(text(server.name));
+  };
+  useRealtimeEvent("ServerDeleted", ({ serverId }) => leave(serverId, (name) => `Se ha borrado el servidor «${name}».`));
+  useRealtimeEvent("MemberLeft", ({ serverId, userId }) => {
+    // La API solo envía este evento al propio usuario cuando lo expulsan.
+    if (userId === user?.id) leave(serverId, (name) => `Te han expulsado del servidor «${name}».`);
+  });
+  useRealtimeEvent("MemberRoleChanged", ({ serverId, userId, role }) => {
+    const server = serversRef.find((s) => s.id === serverId);
+    if (server && userId === user?.id && server.role !== role) value.upsert({ ...server, role });
+  });
+  // Tras una reconexión puede haber cambiado la lista de servidores (expulsiones, borrados).
+  useRealtimeEvent("Ready", ({ reconnected }) => {
+    if (reconnected) reload();
+  });
+
   return (
     <ServersContext value={value}>
-      <div className="app">
-        <nav className="rail" aria-label="Servidores">
-          <NavLink to="/" end className="rail-item home" aria-label="Inicio" title="Inicio">N</NavLink>
-          <ul>
-            {value.servers.map((server) => (
-              <li key={server.id}>
-                <NavLink to={`/servers/${server.id}`} className="rail-item" aria-label={server.name} title={server.name}>
-                  {server.name.trim().charAt(0).toUpperCase()}
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-          <button type="button" className="rail-item add" aria-label="Crear servidor" title="Crear servidor" onClick={() => setCreating(true)}>+</button>
-          <div className="rail-user">
-            <span className="avatar" title={user?.displayName} aria-hidden="true">{user?.displayName.charAt(0).toUpperCase()}</span>
-            <span className="visually-hidden">Sesión de {user?.displayName}</span>
-            <button
-              type="button"
-              className="link"
-              onClick={() => {
-                setLogoutError(null);
-                logout().catch(() => setLogoutError("No se pudo cerrar la sesión. Inténtalo de nuevo."));
-              }}
-            >
-              Salir
-            </button>
-            <Alert message={logoutError} />
+      <UnreadProvider servers={value.servers}>
+        <div className="app">
+          <nav className="rail" aria-label="Servidores">
+            <NavLink to="/" end className="rail-item home" aria-label="Inicio" title="Inicio">N</NavLink>
+            <ul>
+              {value.servers.map((server) => <RailServer key={server.id} server={server} />)}
+            </ul>
+            <button type="button" className="rail-item add" aria-label="Crear servidor" title="Crear servidor" onClick={() => setCreating(true)}>+</button>
+            <div className="rail-user">
+              <span className="avatar" title={user?.displayName} aria-hidden="true">{user?.displayName.charAt(0).toUpperCase()}</span>
+              <span className="visually-hidden">Sesión de {user?.displayName}</span>
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  setLogoutError(null);
+                  logout().catch(() => setLogoutError("No se pudo cerrar la sesión. Inténtalo de nuevo."));
+                }}
+              >
+                Salir
+              </button>
+              <Alert message={logoutError} />
+            </div>
+          </nav>
+          {status === "reconnecting" && <p className="connection-status" role="status">Reconectando…</p>}
+          {notice && (
+            <div className="notice" role="status">
+              <span>{notice}</span>
+              <button type="button" className="icon" onClick={() => setNotice(null)} aria-label="Cerrar aviso">Cerrar</button>
+            </div>
+          )}
+          <div className="app-main">
+            {list.loading ? <p className="splash" role="status">Cargando…</p> : list.error ? <Alert message={list.error.message} /> : <Outlet />}
           </div>
-        </nav>
-        <div className="app-main">
-          {list.loading ? <p className="splash" role="status">Cargando…</p> : list.error ? <Alert message={list.error.message} /> : <Outlet />}
+          {creating && (
+            <NameDialog
+              title="Crear servidor"
+              label="Nombre del servidor"
+              submitLabel="Crear"
+              onClose={() => setCreating(false)}
+              onSubmit={async (name) => {
+                const server = await serversApi.create(name);
+                value.upsert(server);
+                void navigate(`/servers/${server.id}`);
+              }}
+            />
+          )}
         </div>
-        {creating && (
-          <NameDialog
-            title="Crear servidor"
-            label="Nombre del servidor"
-            submitLabel="Crear"
-            onClose={() => setCreating(false)}
-            onSubmit={async (name) => {
-              const server = await serversApi.create(name);
-              value.upsert(server);
-              void navigate(`/servers/${server.id}`);
-            }}
-          />
-        )}
-      </div>
+      </UnreadProvider>
     </ServersContext>
   );
 }

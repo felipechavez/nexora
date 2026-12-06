@@ -33,6 +33,55 @@ export interface Member {
   displayName: string;
   role: Role;
   joinedAt: string;
+  /** Presencia. Puede faltar en miembros recibidos por eventos que no la incluyen. */
+  online?: boolean;
+}
+
+export interface Author {
+  id: string;
+  displayName: string;
+}
+
+export interface Attachment {
+  id: string;
+  fileName: string;
+  contentType: string;
+  size: number;
+}
+
+export interface Message {
+  id: string;
+  channelId: string;
+  author: Author;
+  content: string;
+  createdAt: string;
+  editedAt: string | null;
+  deleted: boolean;
+  mentions: string[];
+  attachments: Attachment[];
+}
+
+export interface MessagePage {
+  items: Message[];
+  hasMore: boolean;
+}
+
+export interface UploadTarget {
+  attachmentId: string;
+  uploadUrl: string;
+  headers: Record<string, string>;
+  expiresAt: string;
+}
+
+export interface DownloadTarget {
+  url: string;
+  expiresAt: string;
+}
+
+export interface UnreadCount {
+  channelId: string;
+  unreadCount: number;
+  mentionCount: number;
 }
 
 export interface Invite {

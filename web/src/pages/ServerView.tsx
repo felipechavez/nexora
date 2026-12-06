@@ -1,10 +1,15 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { channelsApi, membersApi } from "../api/client";
 import { hasRole, type Channel, type ChannelType, type Member } from "../api/types";
+import { ChatChannel } from "../chat/ChatChannel";
+import { useUnread } from "../chat/UnreadContext";
+import { sortMembers } from "../chat/members";
+import { formatCount } from "../chat/unread";
 import { Alert } from "../components/Alert";
 import { ConfirmDialog, NameDialog } from "../components/Dialogs";
 import { useLoad } from "../hooks";
+import { useRealtime, useRealtimeEvent } from "../realtime/RealtimeContext";
 import { ROLE_LABEL } from "./labels";
 import { useServers } from "./ServersContext";
 
@@ -13,9 +18,11 @@ type Dialog =
   | { kind: "rename"; channel: Channel }
   | { kind: "delete"; channel: Channel };
 
-function ChannelRow({ channel, selected, canManage, onRename, onDelete }: {
+function ChannelRow({ channel, selected, unread, mentions, canManage, onRename, onDelete }: {
   channel: Channel;
   selected: boolean;
+  unread: number;
+  mentions: number;
   canManage: boolean;
   onRename: () => void;
   onDelete: () => void;
@@ -30,8 +37,14 @@ function ChannelRow({ channel, selected, canManage, onRename, onDelete }: {
           <span className="channel-prefix" aria-hidden="true">{prefix}</span> <span className="visually-hidden">Canal de voz </span>{channel.name}
         </span>
       ) : (
-        <Link className={`channel${selected ? " active" : ""}`} aria-current={selected ? "page" : undefined} to={`/servers/${channel.serverId}/channels/${channel.id}`}>
+        <Link
+          className={`channel${selected ? " active" : ""}${unread > 0 ? " unread" : ""}`}
+          aria-current={selected ? "page" : undefined}
+          to={`/servers/${channel.serverId}/channels/${channel.id}`}
+        >
           <span className="channel-prefix" aria-hidden="true">{prefix}</span> <span className="visually-hidden">Canal de texto </span>{channel.name}
+          {unread > 0 && <span className="count" data-testid="unread-count"><span className="visually-hidden"> {unread} sin leer</span><span aria-hidden="true">{formatCount(unread)}</span></span>}
+          {mentions > 0 && <span className="badge" data-testid="mention-badge"><span className="visually-hidden"> {mentions} menciones</span><span aria-hidden="true">@{formatCount(mentions)}</span></span>}
         </Link>
       )}
       {canManage && (
@@ -47,10 +60,11 @@ function ChannelRow({ channel, selected, canManage, onRename, onDelete }: {
 function MemberList({ members }: { members: Member[] }) {
   return (
     <ul className="members">
-      {members.map((m) => (
+      {sortMembers(members).map((m) => (
         <li key={m.userId}>
           <span className="avatar small" aria-hidden="true">{m.displayName.charAt(0).toUpperCase()}</span>
           <span className="member-name">{m.displayName}</span>
+          <span className={`presence ${m.online ? "online" : "offline"}`} role="img" aria-label={m.online ? "En línea" : "Desconectado"} title={m.online ? "En línea" : "Desconectado"} />
           <span className={`role role-${m.role.toLowerCase()}`}>{ROLE_LABEL[m.role]}</span>
         </li>
       ))}
@@ -61,11 +75,50 @@ function MemberList({ members }: { members: Member[] }) {
 export function ServerView() {
   const { serverId = "", channelId } = useParams();
   const { servers } = useServers();
+  const { ready } = useRealtime();
+  const { unread, refreshServer, notificationPermission, requestNotifications } = useUnread();
   const navigate = useNavigate();
   const server = servers.find((s) => s.id === serverId);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const channels = useLoad(() => channelsApi.list(serverId), `channels:${serverId}`);
   const members = useLoad(() => membersApi.list(serverId), `members:${serverId}`);
+
+  // Al abrir un servidor (y al estar lista la conexión) se reajustan sus no leídos con la API.
+  useEffect(() => {
+    if (ready) refreshServer(serverId);
+  }, [ready, serverId, refreshServer]);
+
+  useRealtimeEvent("Ready", ({ reconnected }) => {
+    members.reload();
+    if (reconnected) channels.reload();
+  });
+  useRealtimeEvent("ChannelCreated", (e) => {
+    if (e.serverId === serverId) channels.setData((prev) => (prev ?? []).some((c) => c.id === e.channel.id) ? prev : [...(prev ?? []), e.channel]);
+  });
+  useRealtimeEvent("ChannelUpdated", (e) => {
+    if (e.serverId === serverId) channels.setData((prev) => (prev ?? []).map((c) => (c.id === e.channel.id ? e.channel : c)));
+  });
+  useRealtimeEvent("ChannelDeleted", (e) => {
+    if (e.serverId !== serverId) return;
+    channels.setData((prev) => (prev ?? []).filter((c) => c.id !== e.channelId));
+    // Si era el canal abierto, la ruta pasa al primero que quede.
+    if (e.channelId === channelId) void navigate(`/servers/${serverId}`, { replace: true });
+  });
+  useRealtimeEvent("MemberJoined", (e) => {
+    if (e.serverId === serverId) members.setData((prev) => (prev ?? []).some((m) => m.userId === e.member.userId) ? prev : [...(prev ?? []), e.member]);
+  });
+  useRealtimeEvent("MemberLeft", (e) => {
+    if (e.serverId === serverId) members.setData((prev) => (prev ?? []).filter((m) => m.userId !== e.userId));
+  });
+  useRealtimeEvent("MemberRoleChanged", (e) => {
+    if (e.serverId === serverId) members.setData((prev) => (prev ?? []).map((m) => (m.userId === e.userId ? { ...m, role: e.role } : m)));
+  });
+  useRealtimeEvent("PresenceChanged", (e) => {
+    members.setData((prev) => (prev ?? []).map((m) => (m.userId === e.userId ? { ...m, online: e.online } : m)));
+  });
+
+  const memberList = members.data;
+  const knownMembers = useMemo(() => memberList ?? [], [memberList]);
 
   if (!server) return <Navigate to="/" replace />;
 
@@ -102,6 +155,8 @@ export function ServerView() {
                     key={channel.id}
                     channel={channel}
                     selected={type === "Text" && channel.id === current?.id}
+                    unread={unread[serverId]?.[channel.id]?.unread ?? 0}
+                    mentions={unread[serverId]?.[channel.id]?.mentions ?? 0}
                     canManage={canManage}
                     onRename={() => setDialog({ kind: "rename", channel })}
                     onDelete={() => setDialog({ kind: "delete", channel })}
@@ -111,15 +166,30 @@ export function ServerView() {
             </section>
           );
         })}
+        {notificationPermission === "default" && (
+          <button type="button" className="secondary notify" onClick={requestNotifications}>
+            Activar notificaciones de menciones
+          </button>
+        )}
       </aside>
 
       <main className="content">
         <header className="content-header">
           <h2>{current ? `# ${current.name}` : "Sin canales de texto"}</h2>
         </header>
-        <div className="placeholder">
-          <p>El chat llega en la Fase 2</p>
-        </div>
+        {current && !members.loading ? (
+          <ChatChannel
+            key={current.id}
+            serverId={serverId}
+            channel={current}
+            members={knownMembers}
+            canModerate={canManage}
+          />
+        ) : (
+          <div className="placeholder">
+            <p>{current ? "Cargando…" : "Crea un canal de texto para empezar a chatear."}</p>
+          </div>
+        )}
       </main>
 
       <aside className="members-panel" aria-label="Miembros">
@@ -138,7 +208,8 @@ export function ServerView() {
           onClose={() => setDialog(null)}
           onSubmit={async (name, type) => {
             const created = await channelsApi.create(serverId, name, type);
-            channels.setData((previous) => [...(previous ?? []), created]);
+            // El evento ChannelCreated puede llegar antes que esta respuesta: no se duplica.
+            channels.setData((previous) => ((previous ?? []).some((c) => c.id === created.id) ? previous : [...(previous ?? []), created]));
           }}
         />
       )}

@@ -2,20 +2,29 @@ import { ApiError, networkError, toApiError } from "./errors";
 import { getAccessToken, notifySessionLost, refreshSession } from "./session";
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   /** Envía el access token y reintenta tras un 401. Por defecto true. */
   authenticated?: boolean;
   /** Incluye cookies (necesario en /api/auth para el refresh). */
   credentials?: boolean;
+  /** Tiempo máximo hasta recibir la respuesta. Por defecto REQUEST_TIMEOUT_MS. */
+  timeoutMs?: number;
 }
+
+/** Tope de espera de una petición a la API: pasado este tiempo se trata como un fallo de red (status 0). */
+export const REQUEST_TIMEOUT_MS = 20_000;
 
 async function send(path: string, options: RequestOptions, token: string | null): Promise<Response> {
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
+  // Sin tope, un servidor que no responde dejaría colgado un «Enviando…» o un diálogo ocupado.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
   try {
     return await fetch(path, {
+      signal: controller.signal,
       method: options.method ?? "GET",
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -23,6 +32,8 @@ async function send(path: string, options: RequestOptions, token: string | null)
     });
   } catch {
     throw networkError();
+  } finally {
+    clearTimeout(timer);
   }
 }
 

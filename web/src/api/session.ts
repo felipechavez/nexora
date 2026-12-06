@@ -73,6 +73,39 @@ export function refreshSession(): Promise<AuthResponse> {
   return promise;
 }
 
+/** Margen antes de la caducidad en el que el token ya se considera vencido. */
+export const TOKEN_EXPIRY_MARGIN_MS = 30_000;
+
+/** Caducidad (ms desde epoch) leída del claim `exp` del JWT, o null si el token no es un JWT legible. */
+export function tokenExpiry(token: string): number | null {
+  try {
+    const payload = token.split(".")[1];
+    if (!payload) return null;
+    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
+    const exp = (JSON.parse(json) as { exp?: unknown }).exp;
+    return typeof exp === "number" ? exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Token para el tiempo real (`accessTokenFactory` de SignalR). Si falta o está a punto de caducar, renueva con
+ * `refreshSession`, es decir, con el mismo single-flight y el mismo lock entre pestañas que el resto de la app:
+ * nunca lanza un refresh propio. Si el refresh es rechazado con 401, la sesión se da por perdida.
+ */
+export async function getRealtimeToken(): Promise<string> {
+  const current = accessToken;
+  const expiry = current ? tokenExpiry(current) : null;
+  if (current && (expiry === null || expiry - Date.now() > TOKEN_EXPIRY_MARGIN_MS)) return current;
+  try {
+    return (await refreshSession()).accessToken;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) notifySessionLost();
+    throw error;
+  }
+}
+
 /** Intenta restaurar la sesión al cargar la app. Devuelve null si no hay sesión válida. */
 export async function restoreSession(): Promise<User | null> {
   try {

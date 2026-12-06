@@ -1,0 +1,27 @@
+import type { Channel, Member, Message, Role } from "../api/types";
+
+/** Eventos del hub `/hubs/chat`. Cada uno llega con un solo objeto. */
+export interface HubEvents {
+  MessageCreated: { serverId: string; message: Message };
+  MessageUpdated: { serverId: string; message: Message };
+  MessageDeleted: { serverId: string; channelId: string; messageId: string };
+  Typing: { serverId: string; channelId: string; user: { id: string; displayName: string } };
+  PresenceChanged: { userId: string; online: boolean };
+  ChannelCreated: { serverId: string; channel: Channel };
+  ChannelUpdated: { serverId: string; channel: Channel };
+  ChannelDeleted: { serverId: string; channelId: string };
+  MemberJoined: { serverId: string; member: Member };
+  MemberLeft: { serverId: string; userId: string };
+  MemberRoleChanged: { serverId: string; userId: string; role: Role };
+  ServerDeleted: { serverId: string };
+}
+
+/** `Ready` lo emite el cliente al recibir el de la API; `reconnected` es true si ya hubo una conexión previa. */
+export interface ClientEvents extends HubEvents {
+  Ready: { serverIds: string[]; reconnected: boolean };
+}
+
+export const HUB_EVENT_NAMES: (keyof HubEvents)[] = [
+  "MessageCreated", "MessageUpdated", "MessageDeleted", "Typing", "PresenceChanged",
+  "ChannelCreated", "ChannelUpdated", "ChannelDeleted", "MemberJoined", "MemberLeft", "MemberRoleChanged", "ServerDeleted",
+];
