@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using Nexora.Api.Attachments;
 using Nexora.Api.Common;
 using Nexora.Api.Data;
+using Nexora.Api.Realtime;
 using Nexora.Api.Servers;
 
 namespace Nexora.Api.Channels;
@@ -36,7 +38,7 @@ public static class ChannelEndpoints
     }
 
     private static async Task<IResult> Create(
-        Guid serverId, CreateChannelRequest request, NexoraDbContext db,
+        Guid serverId, CreateChannelRequest request, NexoraDbContext db, RealtimeNotifier notifier,
         System.Security.Claims.ClaimsPrincipal principal, TimeProvider time, CancellationToken ct)
     {
         var (_, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Admin, ct);
@@ -59,11 +61,12 @@ public static class ChannelEndpoints
         };
         db.Channels.Add(channel);
         await db.SaveChangesAsync(ct);
+        await notifier.PublishAsync(serverId, ChatEvents.ChannelCreated, new ChannelEvent(serverId, ToResponse(channel)));
         return Results.Created($"/api/servers/{serverId}/channels/{channel.Id}", ToResponse(channel));
     }
 
     private static async Task<IResult> Update(
-        Guid serverId, Guid channelId, UpdateChannelRequest request, NexoraDbContext db,
+        Guid serverId, Guid channelId, UpdateChannelRequest request, NexoraDbContext db, RealtimeNotifier notifier,
         System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
     {
         var (_, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Admin, ct);
@@ -82,16 +85,30 @@ public static class ChannelEndpoints
         if (name is not null) channel.Name = name;
         if (request.Position is not null) channel.Position = request.Position.Value;
         await db.SaveChangesAsync(ct);
+        await notifier.PublishAsync(serverId, ChatEvents.ChannelUpdated, new ChannelEvent(serverId, ToResponse(channel)));
         return Results.Ok(ToResponse(channel));
     }
 
     private static async Task<IResult> Delete(
-        Guid serverId, Guid channelId, NexoraDbContext db, System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
+        Guid serverId, Guid channelId, NexoraDbContext db, RealtimeNotifier notifier, TimeProvider time,
+        System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
     {
         var (_, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Admin, ct);
         if (error is not null) return error;
 
-        var deleted = await db.Channels.Where(c => c.Id == channelId && c.ServerId == serverId).ExecuteDeleteAsync(ct);
-        return deleted == 0 ? ApiResults.NotFound("El canal no existe.") : Results.NoContent();
+        int deleted;
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            // Los objetos de S3 de sus adjuntos se borran después, por el servicio de limpieza.
+            await ObjectDeletionQueue.EnqueueAsync(db,
+                db.Attachments.Where(a => a.ChannelId == channelId && db.Channels.Any(c => c.Id == channelId && c.ServerId == serverId))
+                    .Select(a => a.ObjectKey),
+                time.GetUtcNow(), ct);
+            deleted = await db.Channels.Where(c => c.Id == channelId && c.ServerId == serverId).ExecuteDeleteAsync(ct);
+            if (deleted > 0) await tx.CommitAsync(ct);
+        }
+        if (deleted == 0) return ApiResults.NotFound("El canal no existe.");
+        await notifier.PublishAsync(serverId, ChatEvents.ChannelDeleted, new ChannelDeletedEvent(serverId, channelId));
+        return Results.NoContent();
     }
 }

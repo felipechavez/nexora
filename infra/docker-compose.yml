@@ -7,11 +7,24 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
     environment:
       ConnectionStrings__Default: "Host=postgres;Port=5432;Database=nexora;Username=nexora;Password=${POSTGRES_PASSWORD:?definelo-en-infra-env}"
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?definelo-en-infra-env}
       Auth__CookieSecure: ${AUTH_COOKIE_SECURE:?definelo-en-infra-env-false-solo-en-desarrollo-http}
       Database__MigrateOnStartup: "true"
+      RateLimiting__Enabled: ${RATE_LIMITING_ENABLED:-true}
+      Redis__ConnectionString: "redis:6379,password=${REDIS_PASSWORD:?definelo-en-infra-env}"
+      S3__Endpoint: http://minio:9000
+      # Host que ve el navegador: las URL prefirmadas se firman para él.
+      S3__PublicEndpoint: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+      S3__AccessKey: ${MINIO_ROOT_USER:?definelo-en-infra-env}
+      S3__SecretKey: ${MINIO_ROOT_PASSWORD:?definelo-en-infra-env}
+      S3__Bucket: nexora-attachments
+      S3__CorsAllowedOrigins__0: ${WEB_ORIGIN:-http://localhost:5173}
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
@@ -57,13 +70,15 @@ services:
     restart: unless-stopped
 
   # Fork comunitario (pgsty/minio): MinIO ya no publica imágenes oficiales en Docker Hub ni en Quay.
-  # Su elección está pendiente de decidir antes de la Fase 2. Fijada por digest del índice multiarquitectura.
+  # Elegido para los adjuntos de la Fase 2. Fijada por digest del índice multiarquitectura.
   minio:
     image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?definelo-en-infra-env}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?definelo-en-infra-env}
+      # MinIO no admite CORS por bucket: se configura en el servidor.
+      MINIO_API_CORS_ALLOW_ORIGIN: ${WEB_ORIGIN:-http://localhost:5173}
     ports:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"

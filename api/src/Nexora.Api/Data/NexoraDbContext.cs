@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Nexora.Api.Attachments;
 using Nexora.Api.Auth;
 using Nexora.Api.Channels;
 using Nexora.Api.Invites;
+using Nexora.Api.Messages;
 using Nexora.Api.Servers;
 
 namespace Nexora.Api.Data;
@@ -12,9 +14,15 @@ public class NexoraDbContext(DbContextOptions<NexoraDbContext> options)
 {
     public DbSet<Server> Servers => Set<Server>();
     public DbSet<Member> Members => Set<Member>();
+    public DbSet<MembershipRevocation> MembershipRevocations => Set<MembershipRevocation>();
     public DbSet<Channel> Channels => Set<Channel>();
     public DbSet<Invite> Invites => Set<Invite>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<Message> Messages => Set<Message>();
+    public DbSet<MessageMention> MessageMentions => Set<MessageMention>();
+    public DbSet<ChannelReadState> ChannelReadStates => Set<ChannelReadState>();
+    public DbSet<Attachment> Attachments => Set<Attachment>();
+    public DbSet<ObjectDeletion> ObjectDeletions => Set<ObjectDeletion>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -41,6 +49,13 @@ public class NexoraDbContext(DbContextOptions<NexoraDbContext> options)
             e.HasIndex(m => m.ServerId).IsUnique().HasFilter("\"Role\" = 'Owner'");
         });
 
+        builder.Entity<MembershipRevocation>(e =>
+        {
+            // Sin claves foráneas: la fila debe sobrevivir al borrado del servidor o del usuario.
+            e.HasIndex(r => r.RevokedAt);
+            e.HasIndex(r => r.UserId);
+        });
+
         builder.Entity<Channel>(e =>
         {
             e.Property(c => c.Name).HasMaxLength(100).IsRequired();
@@ -56,6 +71,51 @@ public class NexoraDbContext(DbContextOptions<NexoraDbContext> options)
             e.HasOne<Server>().WithMany().HasForeignKey(i => i.ServerId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<User>().WithMany().HasForeignKey(i => i.CreatedById).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(i => i.ServerId);
+        });
+
+        builder.Entity<Message>(e =>
+        {
+            e.Property(m => m.Content).HasMaxLength(2000).IsRequired();
+            e.HasOne<Channel>().WithMany().HasForeignKey(m => m.ChannelId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(m => m.Author).WithMany().HasForeignKey(m => m.AuthorId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(m => new { m.ChannelId, m.Id });
+        });
+
+        builder.Entity<MessageMention>(e =>
+        {
+            e.HasKey(x => new { x.MessageId, x.UserId });
+            e.HasOne<Message>().WithMany(m => m.Mentions).HasForeignKey(x => x.MessageId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<ChannelReadState>(e =>
+        {
+            e.HasKey(x => new { x.UserId, x.ChannelId });
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<Channel>().WithMany().HasForeignKey(x => x.ChannelId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.ChannelId);
+        });
+
+        builder.Entity<Attachment>(e =>
+        {
+            e.Property(a => a.ObjectKey).HasMaxLength(200).IsRequired();
+            e.Property(a => a.FileName).HasMaxLength(120).IsRequired();
+            e.Property(a => a.ContentType).HasMaxLength(127).IsRequired();
+            e.Property(a => a.Status).HasConversion<string>().HasMaxLength(16);
+            e.HasIndex(a => a.ObjectKey).IsUnique();
+            e.HasIndex(a => a.MessageId);
+            e.HasIndex(a => a.ChannelId);
+            e.HasIndex(a => new { a.Status, a.CreatedAt });
+            e.HasOne<Channel>().WithMany().HasForeignKey(a => a.ChannelId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(a => a.UploaderId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Message>().WithMany(m => m.Attachments).HasForeignKey(a => a.MessageId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<ObjectDeletion>(e =>
+        {
+            e.HasKey(d => d.ObjectKey);
+            e.Property(d => d.ObjectKey).HasMaxLength(200);
+            e.HasIndex(d => d.CreatedAt);
         });
 
         builder.Entity<RefreshToken>(e =>

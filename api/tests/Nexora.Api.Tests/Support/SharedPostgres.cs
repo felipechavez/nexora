@@ -8,7 +8,11 @@ public static class SharedPostgres
 {
     private static readonly Lazy<Task<PostgreSqlContainer>> Container = new(async () =>
     {
-        var container = new PostgreSqlBuilder("postgres:17.6-alpine").Build();
+        var container = new PostgreSqlBuilder("postgres:17.6-alpine")
+            // Cada fábrica tiene su propia base de datos y su propio pool: con decenas de fábricas, el límite por
+            // defecto (100) se agotaba y daba «too many clients» de forma intermitente.
+            .WithCommand("-c", "max_connections=400")
+            .Build();
         await container.StartAsync();
         return container;
     });
@@ -28,7 +32,9 @@ public static class SharedPostgres
         return new NpgsqlConnectionStringBuilder(container.GetConnectionString())
         {
             Database = name,
-            MaxPoolSize = 10,
+            MaxPoolSize = 8,
+            ConnectionIdleLifetime = 3,
+            ConnectionPruningInterval = 1,
         }.ConnectionString;
     }
 }

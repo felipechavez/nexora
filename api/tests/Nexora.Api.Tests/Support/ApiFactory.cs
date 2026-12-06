@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Nexora.Api.Auth;
 using Nexora.Api.Data;
 using Nexora.Api.Servers;
@@ -39,8 +40,27 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         ["Jwt:SigningKey"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
     };
 
-    public async Task InitializeAsync() =>
+    /// <summary>Todo lo que la API ha registrado (mensaje formateado y excepción), para comprobar que no filtra datos.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> Logs { get; } = new();
+
+    /// <summary>Registros adicionales de servicios (p. ej. interceptores de EF) para pruebas de fallos. Antes de la primera petición.</summary>
+    public Action<IServiceCollection>? ConfigureTestServices { get; set; }
+
+    public async Task InitializeAsync()
+    {
         Settings["ConnectionStrings:Default"] = await SharedPostgres.CreateDatabaseAsync();
+        Settings["Redis:ConnectionString"] = await SharedRedis.ConnectionStringAsync();
+        // Prefijo y bucket propios: las fábricas comparten Redis y MinIO pero no se ven entre sí.
+        Settings["Redis:Prefix"] = "t" + Guid.NewGuid().ToString("N")[..12];
+        var minio = await SharedMinio.GetAsync();
+        // La API se conecta por 127.0.0.1, pero las URL prefirmadas deben firmarse para el host público.
+        var publicUri = new Uri(minio.Endpoint);
+        Settings["S3:Endpoint"] = $"http://127.0.0.1:{publicUri.Port}";
+        Settings["S3:PublicEndpoint"] = minio.Endpoint;
+        Settings["S3:AccessKey"] = minio.AccessKey;
+        Settings["S3:SecretKey"] = minio.SecretKey;
+        Settings["S3:Bucket"] = "t" + Guid.NewGuid().ToString("N")[..20];
+    }
 
     Task IAsyncLifetime.DisposeAsync() => Task.CompletedTask;
 
@@ -48,6 +68,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         builder.UseEnvironment("Production");
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(Settings));
+        builder.ConfigureServices(services => ConfigureTestServices?.Invoke(services));
+        builder.ConfigureLogging(logging => logging.AddProvider(new CaptureLoggerProvider(Logs)));
     }
 
     public HttpClient CreateAnonymous() =>
@@ -147,5 +169,22 @@ public sealed class Session
         var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/refresh");
         if (cookie is not null) request.Headers.Add("Cookie", $"nexora_refresh={cookie}");
         return http.SendAsync(request);
+    }
+}
+
+[ProviderAlias("Capture")]
+public sealed class CaptureLoggerProvider(System.Collections.Concurrent.ConcurrentQueue<string> sink) : ILoggerProvider
+{
+    public ILogger CreateLogger(string categoryName) => new CaptureLogger(categoryName, sink);
+    public void Dispose() { }
+
+    private sealed class CaptureLogger(string category, System.Collections.Concurrent.ConcurrentQueue<string> sink) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            sink.Enqueue($"{category}: {formatter(state, exception)} {exception}");
     }
 }

@@ -1,11 +1,12 @@
 using Microsoft.EntityFrameworkCore;
 using Nexora.Api.Common;
 using Nexora.Api.Data;
+using Nexora.Api.Realtime;
 
 namespace Nexora.Api.Servers;
 
 public sealed record ChangeRoleRequest(ServerRole? Role);
-public sealed record MemberResponse(Guid UserId, string DisplayName, ServerRole Role, DateTimeOffset JoinedAt);
+public sealed record MemberResponse(Guid UserId, string DisplayName, ServerRole Role, DateTimeOffset JoinedAt, bool Online = false);
 
 public static class MemberEndpoints
 {
@@ -19,7 +20,7 @@ public static class MemberEndpoints
     }
 
     private static async Task<IResult> List(
-        Guid serverId, NexoraDbContext db, System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
+        Guid serverId, NexoraDbContext db, RealtimeState state, System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
     {
         var (_, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Member, ct);
         if (error is not null) return error;
@@ -28,12 +29,15 @@ public static class MemberEndpoints
         var members = await db.Members.AsNoTracking().Where(m => m.ServerId == serverId)
             .Select(m => new MemberResponse(m.UserId, m.User.DisplayName, m.Role, m.JoinedAt))
             .ToListAsync(ct);
+        // Estado inicial de presencia; los cambios posteriores llegan por PresenceChanged.
+        var online = await state.GetOnlineAsync(members.Select(m => m.UserId));
         // El rol se guarda como texto: se ordena en memoria (Owner, Admin, Member).
-        return Results.Ok(members.OrderByDescending(m => m.Role).ThenBy(m => m.DisplayName).ThenBy(m => m.UserId));
+        return Results.Ok(members.Select(m => m with { Online = online.Contains(m.UserId) })
+            .OrderByDescending(m => m.Role).ThenBy(m => m.DisplayName).ThenBy(m => m.UserId));
     }
 
     private static async Task<IResult> ChangeRole(
-        Guid serverId, Guid userId, ChangeRoleRequest request, NexoraDbContext db,
+        Guid serverId, Guid userId, ChangeRoleRequest request, NexoraDbContext db, RealtimeNotifier notifier,
         System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
     {
         var (_, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Owner, ct);
@@ -52,11 +56,16 @@ public static class MemberEndpoints
 
         target.Role = request.Role.Value;
         await db.SaveChangesAsync(ct);
+        await notifier.PublishAsync(serverId, ChatEvents.MemberRoleChanged, new MemberRoleChangedEvent(serverId, userId, target.Role));
         return Results.NoContent();
     }
 
+    internal static MembershipRevocation Revocation(Guid userId, Guid serverId, TimeProvider time) =>
+        new() { Id = Guid.NewGuid(), UserId = userId, ServerId = serverId, RevokedAt = time.GetUtcNow() };
+
     private static async Task<IResult> Kick(
-        Guid serverId, Guid userId, NexoraDbContext db, System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
+        Guid serverId, Guid userId, NexoraDbContext db, RealtimeNotifier notifier, TimeProvider time,
+        System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
     {
         var (caller, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Admin, ct);
         if (error is not null) return error;
@@ -72,19 +81,29 @@ public static class MemberEndpoints
             return ApiResults.Forbidden();
 
         db.Members.Remove(target);
+        db.MembershipRevocations.Add(Revocation(userId, serverId, time)); // misma transacción que el borrado
         await db.SaveChangesAsync(ct);
+        await notifier.MemberLeftAsync(serverId, userId, notifyUser: true);
         return Results.NoContent();
     }
 
     private static async Task<IResult> Leave(
-        Guid serverId, NexoraDbContext db, System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
+        Guid serverId, NexoraDbContext db, RealtimeNotifier notifier, TimeProvider time,
+        System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
     {
         var (member, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Member, ct);
         if (error is not null) return error;
         if (member!.Role == ServerRole.Owner)
             return ApiResults.Forbidden("El propietario no puede abandonar el servidor.");
 
-        await db.Members.Where(m => m.ServerId == serverId && m.UserId == member.UserId).ExecuteDeleteAsync(ct);
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            await db.Members.Where(m => m.ServerId == serverId && m.UserId == member.UserId).ExecuteDeleteAsync(ct);
+            db.MembershipRevocations.Add(Revocation(member.UserId, serverId, time));
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        await notifier.MemberLeftAsync(serverId, member.UserId, notifyUser: false);
         return Results.NoContent();
     }
 }

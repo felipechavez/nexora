@@ -6,16 +6,25 @@ using Microsoft.AspNetCore.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using Nexora.Api.Attachments;
 using Nexora.Api.Auth;
 using Nexora.Api.Channels;
 using Nexora.Api.Common;
 using Nexora.Api.Data;
 using Nexora.Api.Invites;
+using Nexora.Api.Messages;
+using Nexora.Api.Realtime;
 using Nexora.Api.Servers;
+using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
 var services = builder.Services;
 var config = builder.Configuration;
+
+// La URL del hub lleva el JWT en la query (access_token). El log de peticiones de Hosting la escribiría entera.
+// Se fija en Warning DESPUÉS de leer la configuración y para todos los proveedores (ver RequestLogPrivacy):
+// ningún appsettings puede reactivarlo.
+builder.Services.PostConfigure<LoggerFilterOptions>(RequestLogPrivacy.Apply);
 
 // Configuración. La clave de firma es obligatoria: la API no arranca sin ella o si es corta.
 services.AddOptions<JwtOptions>().Bind(config.GetSection(JwtOptions.Section))
@@ -23,7 +32,51 @@ services.AddOptions<JwtOptions>().Bind(config.GetSection(JwtOptions.Section))
     .ValidateOnStart();
 services.AddOptions<AuthOptions>().Bind(config.GetSection(AuthOptions.Section));
 services.AddOptions<RateLimitingOptions>().Bind(config.GetSection(RateLimitingOptions.Section));
+services.AddOptions<RedisOptions>().Bind(config.GetSection(RedisOptions.Section))
+    .Validate(o => !string.IsNullOrWhiteSpace(o.ConnectionString), "Redis:ConnectionString es obligatoria.")
+    .ValidateOnStart();
+services.AddOptions<PresenceOptions>().Bind(config.GetSection(PresenceOptions.Section))
+    .Validate(o => o.RevocationWindowMinutes > config.GetValue("Jwt:AccessTokenMinutes", 15),
+        "Presence:RevocationWindowMinutes debe ser mayor que Jwt:AccessTokenMinutes.")
+    .ValidateOnStart();
+services.AddOptions<S3Options>().Bind(config.GetSection(S3Options.Section))
+    .Validate(o => Uri.IsWellFormedUriString(o.Endpoint, UriKind.Absolute)
+        && !string.IsNullOrWhiteSpace(o.AccessKey) && !string.IsNullOrWhiteSpace(o.SecretKey)
+        && !string.IsNullOrWhiteSpace(o.Bucket),
+        "S3:Endpoint, S3:AccessKey, S3:SecretKey y S3:Bucket son obligatorios.")
+    .ValidateOnStart();
+services.AddOptions<AttachmentOptions>().Bind(config.GetSection(AttachmentOptions.Section));
 services.AddSingleton(TimeProvider.System);
+
+// Redis: estado de conexiones y presencia, y backplane de SignalR (una sola conexión compartida).
+services.AddSingleton<IConnectionMultiplexer>(sp =>
+{
+    var redis = sp.GetRequiredService<IOptions<RedisOptions>>().Value;
+    var options = ConfigurationOptions.Parse(redis.ConnectionString);
+    options.AbortOnConnectFail = false;
+    return ConnectionMultiplexer.Connect(options);
+});
+services.AddSingleton<RealtimeState>();
+services.AddSingleton<RealtimeNotifier>();
+services.AddSingleton<PresenceHeartbeatService>();
+services.AddHostedService(sp => sp.GetRequiredService<PresenceHeartbeatService>());
+services.AddSingleton<GroupReconciliationService>();
+services.AddHostedService(sp => sp.GetRequiredService<GroupReconciliationService>());
+services.AddSignalR()
+    .AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false)))
+    .AddStackExchangeRedis(_ => { });
+services.AddOptions<Microsoft.AspNetCore.SignalR.StackExchangeRedis.RedisOptions>()
+    .Configure<IConnectionMultiplexer, IOptions<RedisOptions>>((signalr, multiplexer, redis) =>
+    {
+        signalr.Configuration.ChannelPrefix = RedisChannel.Literal($"{redis.Value.Prefix}:signalr");
+        signalr.ConnectionFactory = _ => Task.FromResult(multiplexer);
+    });
+
+// Almacenamiento de objetos (S3 estándar) y limpieza de adjuntos.
+services.AddSingleton<IObjectStorage, S3ObjectStorage>();
+services.AddHostedService<StorageInitializer>();
+services.AddSingleton<AttachmentCleanupService>();
+services.AddHostedService(sp => sp.GetRequiredService<AttachmentCleanupService>());
 
 // Base de datos. EF no registra valores de parámetros SQL (EnableSensitiveDataLogging queda desactivado).
 services.AddDbContext<NexoraDbContext>((sp, options) =>
@@ -31,6 +84,7 @@ services.AddDbContext<NexoraDbContext>((sp, options) =>
     var connection = sp.GetRequiredService<IConfiguration>().GetConnectionString("Default")
         ?? throw new InvalidOperationException("Falta ConnectionStrings:Default.");
     options.UseNpgsql(connection);
+    options.AddInterceptors(sp.GetServices<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor>());
 });
 
 services.AddIdentityCore<User>(o =>
@@ -65,6 +119,17 @@ services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
             ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
             ClockSkew = TimeSpan.FromSeconds(30),
         };
+        // WebSocket y SSE no pueden enviar cabeceras: el hub recibe el JWT en la query, solo en /hubs.
+        bearer.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var token = context.Request.Query["access_token"];
+                if (!string.IsNullOrEmpty(token) && context.Request.Path.StartsWithSegments("/hubs"))
+                    context.Token = token;
+                return Task.CompletedTask;
+            },
+        };
     });
 services.AddAuthorization();
 
@@ -85,6 +150,21 @@ services.AddRateLimiter(limiter =>
                 QueueLimit = 0,
             });
     });
+    // Políticas por usuario (el limitador va después de la autenticación). Los contadores son por instancia
+    // de la API: con varias instancias, el límite efectivo es el configurado por el número de instancias.
+    void AddUserPolicy(string name, Func<RateLimitingOptions, (int Permit, int WindowSeconds)> limits) =>
+        limiter.AddPolicy(name, context =>
+        {
+            var options = context.RequestServices.GetRequiredService<IOptions<RateLimitingOptions>>().Value;
+            if (!options.Enabled) return RateLimitPartition.GetNoLimiter("off");
+            var (permit, window) = limits(options);
+            return RateLimitPartition.GetFixedWindowLimiter(
+                context.User.FindFirst("sub")?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = permit, Window = TimeSpan.FromSeconds(window), QueueLimit = 0 });
+        });
+    AddUserPolicy("messages", o => (o.MessagesPermitLimit, o.MessagesWindowSeconds));
+    AddUserPolicy("message-edits", o => (o.EditsPermitLimit, o.EditsWindowSeconds));
+    AddUserPolicy("uploads", o => (o.UploadsPermitLimit, o.UploadsWindowSeconds));
     limiter.OnRejected = async (context, ct) =>
     {
         context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
@@ -111,8 +191,8 @@ if (config.GetValue<bool>("Database:MigrateOnStartup"))
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapGet("/health", async (NexoraDbContext db, CancellationToken ct) =>
@@ -126,6 +206,10 @@ ServerEndpoints.Map(app);
 ChannelEndpoints.Map(app);
 MemberEndpoints.Map(app);
 InviteEndpoints.Map(app);
+MessageEndpoints.Map(app);
+AttachmentEndpoints.Map(app);
+ReadStateEndpoints.Map(app);
+app.MapHub<ChatHub>("/hubs/chat");
 
 app.Run();
 

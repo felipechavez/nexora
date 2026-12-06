@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Nexora.Api.Auth;
 using Nexora.Api.Common;
 using Nexora.Api.Data;
+using Nexora.Api.Realtime;
 using Nexora.Api.Servers;
 using Npgsql;
 
@@ -97,7 +98,8 @@ public static class InviteEndpoints
     }
 
     private static async Task<IResult> Accept(
-        string code, NexoraDbContext db, System.Security.Claims.ClaimsPrincipal principal, TimeProvider time, CancellationToken ct)
+        string code, NexoraDbContext db, RealtimeNotifier notifier,
+        System.Security.Claims.ClaimsPrincipal principal, TimeProvider time, CancellationToken ct)
     {
         var userId = principal.GetUserId();
         var now = time.GetUtcNow();
@@ -123,10 +125,12 @@ public static class InviteEndpoints
         }
 
         db.Members.Add(new Member { ServerId = serverId.Value, UserId = userId, Role = ServerRole.Member, JoinedAt = now });
+        var joined = false;
         try
         {
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
+            joined = true;
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
@@ -134,7 +138,18 @@ public static class InviteEndpoints
             await tx.RollbackAsync(ct);
             db.ChangeTracker.Clear();
         }
+        if (joined) await AnnounceJoinAsync(db, notifier, serverId.Value, userId, now, ct);
         return await ServerResultAsync(db, serverId.Value, userId, ct);
+    }
+
+    /// <summary>Añade las conexiones abiertas del usuario al grupo del servidor y avisa a sus miembros.</summary>
+    internal static async Task AnnounceJoinAsync(
+        NexoraDbContext db, RealtimeNotifier notifier, Guid serverId, Guid userId, DateTimeOffset joinedAt, CancellationToken ct)
+    {
+        var displayName = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.DisplayName).FirstAsync(ct);
+        await notifier.UserJoinedServerAsync(userId, serverId);
+        await notifier.PublishAsync(serverId, ChatEvents.MemberJoined,
+            new MemberJoinedEvent(serverId, new MemberResponse(userId, displayName, ServerRole.Member, joinedAt)));
     }
 
     private static async Task<IResult> ServerResultAsync(NexoraDbContext db, Guid serverId, Guid userId, CancellationToken ct)

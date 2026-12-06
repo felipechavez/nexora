@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Nexora.Api.Channels;
 using Nexora.Api.Common;
+using Nexora.Api.Attachments;
 using Nexora.Api.Data;
+using Nexora.Api.Realtime;
 
 namespace Nexora.Api.Servers;
 
@@ -81,12 +83,25 @@ public static class ServerEndpoints
     }
 
     private static async Task<IResult> Delete(
-        Guid serverId, NexoraDbContext db, System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
+        Guid serverId, NexoraDbContext db, RealtimeNotifier notifier, TimeProvider time,
+        System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
     {
         var (_, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Owner, ct);
         if (error is not null) return error;
 
-        await db.Servers.Where(s => s.Id == serverId).ExecuteDeleteAsync(ct);
+        var memberIds = await db.Members.AsNoTracking().Where(m => m.ServerId == serverId).Select(m => m.UserId).ToListAsync(ct);
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            db.MembershipRevocations.AddRange(memberIds.Select(id => MemberEndpoints.Revocation(id, serverId, time)));
+            await db.SaveChangesAsync(ct);
+            // Los objetos de S3 de todos sus canales se borran después, por el servicio de limpieza.
+            await ObjectDeletionQueue.EnqueueAsync(db,
+                db.Attachments.Where(a => db.Channels.Any(c => c.Id == a.ChannelId && c.ServerId == serverId)).Select(a => a.ObjectKey),
+                time.GetUtcNow(), ct);
+            await db.Servers.Where(s => s.Id == serverId).ExecuteDeleteAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        await notifier.ServerDeletedAsync(serverId, memberIds);
         return Results.NoContent();
     }
 }

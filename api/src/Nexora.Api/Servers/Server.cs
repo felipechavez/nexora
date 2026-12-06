@@ -16,6 +16,18 @@ public class Server
     public DateTimeOffset CreatedAt { get; set; }
 }
 
+/// <summary>
+/// Outbox de revocaciones: se inserta en la MISMA transacción que borra una membresía (expulsión, abandono o servidor
+/// borrado). El reconciliador de grupos la usa para sacar a las conexiones aunque falle Redis en el momento.
+/// </summary>
+public class MembershipRevocation
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public Guid ServerId { get; set; }
+    public DateTimeOffset RevokedAt { get; set; }
+}
+
 public class Member
 {
     public Guid ServerId { get; set; }

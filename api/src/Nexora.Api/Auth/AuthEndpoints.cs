@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Nexora.Api.Common;
 using Nexora.Api.Data;
+using Nexora.Api.Realtime;
 using Nexora.Api.Invites;
 using Nexora.Api.Servers;
 
@@ -42,7 +43,7 @@ public static class AuthEndpoints
 
     private static async Task<IResult> Register(
         RegisterRequest request, NexoraDbContext db, UserManager<User> users, TokenService tokens,
-        TimeProvider time, HttpContext http, IOptions<AuthOptions> authOptions, CancellationToken ct)
+        TimeProvider time, HttpContext http, IOptions<AuthOptions> authOptions, RealtimeNotifier notifier, CancellationToken ct)
     {
         var errors = new ValidationErrors();
         var email = request.Email?.Trim() ?? string.Empty;
@@ -87,6 +88,7 @@ public static class AuthEndpoints
             await db.SaveChangesAsync(ct);
         }
         await tx.CommitAsync(ct);
+        if (serverId is not null) await InviteEndpoints.AnnounceJoinAsync(db, notifier, serverId.Value, user.Id, now, ct);
 
         var response = await StartSessionAsync(user, tokens, http, authOptions.Value, ct);
         return Results.Created("/api/me", response);
