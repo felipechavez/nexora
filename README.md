@@ -2,7 +2,7 @@
 
 Aplicación tipo Discord para una comunidad privada: chat de texto, voz y pantalla compartida. Arquitectura y fases en [plan-arquitectura-y-fases.md](plan-arquitectura-y-fases.md).
 
-Estado: Fase 1 (API, infraestructura y cliente web) y backend de la Fase 2 (mensajes, SignalR, presencia, adjuntos en S3/MinIO y no leídos). El cliente web del chat, la voz y la pantalla compartida llegan después.
+Estado: Fases 1 y 2 completas (API, infraestructura y cliente web con chat) y backend de la Fase 3 (voz con LiveKit: tokens, estado visible por webhooks y revocación). El cliente web de voz (Fase 3) y la pantalla compartida (Fase 4) llegan después.
 
 ## Requisitos
 
@@ -17,9 +17,38 @@ cp infra/.env.example infra/.env     # rellena los secretos; el archivo no se ve
 docker compose -f infra/docker-compose.yml up -d --build
 ```
 
-Levanta la API (http://127.0.0.1:8080), PostgreSQL, Redis (puerto 6380), MinIO (9000/9001) y LiveKit (7880/7881 TCP, 7882 UDP). Todos los puertos escuchan solo en 127.0.0.1. Comprobación: `curl http://127.0.0.1:8080/health`.
+Levanta la API (http://127.0.0.1:8080), PostgreSQL, Redis (puerto 6380), MinIO (9000/9001) y LiveKit (7880 señalización, 7881 TCP y 7882 UDP de medios). Todos los puertos escuchan solo en 127.0.0.1. Comprobación: `curl http://127.0.0.1:8080/health`.
 
 Para parar y borrar los datos: `docker compose -f infra/docker-compose.yml down -v`.
+
+## Voz (Fase 3, backend)
+
+Los medios pasan siempre por LiveKit (no hay WebRTC propio). La API valida que el usuario es miembro del servidor, emite un token de vida corta y recibe los webhooks de LiveKit para mostrar a todos quién está en cada canal de voz. El navegador nunca recibe el secreto de LiveKit.
+
+| Qué | Contrato |
+|---|---|
+| `POST /api/servers/{serverId}/channels/{channelId}/voice/token` | Solo miembros y solo canales de voz. 200 `{url, token, room}`; 404 si no es miembro o el canal no existe; 400 si el canal es de texto; 409 si la sala está llena; 429 por límite (20 por minuto y usuario). `url` es la URL pública de LiveKit (`LIVEKIT_PUBLIC_URL`) y `room` es `voice-{channelId sin guiones}`. El token dura 10 min (solo vale para entrar), da `roomJoin` en esa sala, publicar solo micrófono, suscribirse, y no puede enviar datos ni cambiar su nombre o metadatos. La identidad del participante es el ID de usuario y el nombre, su displayName. Pedir el token de otro canal saca al usuario del anterior. |
+| `GET /api/servers/{serverId}/voice` | Estado inicial: `[{channelId, version, participants: [{userId, displayName, selfMute, selfDeaf}]}]`, uno por cada canal de voz, con los participantes por orden de entrada. |
+| `PUT /api/servers/{serverId}/voice/me` | `{selfMute, selfDeaf}` (ambos obligatorios). 204; 409 si el usuario no está en un canal de voz de ese servidor. Ensordecerse implica silenciarse. Es la señal visible para los demás: silenciar la pista es cosa del cliente. |
+| Evento SignalR `VoiceStateChanged` | `{serverId, channelId, version, participants}`: estado completo del canal tras cada cambio. El cliente descarta los eventos con `version` menor o igual a la que ya tiene del canal. Ver `RealtimeEvents.cs`. |
+| `POST /api/livekit/webhook` | Solo para LiveKit (anónimo, pero exige la firma: cabecera `Authorization` con un JWT firmado con la clave de la API que incluye el sha256 del cuerpo; sin firma o manipulado, 401). Procesa `participant_joined`, `participant_left` y `room_finished`. En producción no debe ser accesible desde fuera. |
+
+**Revocación.** Un token no corta una conexión ya abierta, así que la API usa RoomService de LiveKit: al expulsar o abandonar el servidor saca al usuario de las salas de voz de ese servidor; al borrar un canal de voz borra su sala y al borrar el servidor, todas las suyas. Antes de aplicar cada una se comprueba que sigue procediendo (si el usuario ya volvió a entrar al servidor o al canal, se descarta). Cada una se anota en la tabla `VoiceCleanups` (outbox, en la misma transacción) y se reintenta cada minuto si LiveKit no responde. Ninguna petición espera más de `LiveKit__RequestTimeoutSeconds` (3 s) a LiveKit. Cada minuto, además, se reconcilia el estado con `ListParticipants` por si se perdió o llegó desordenado algún webhook, y se saca de las salas a quien ya no sea miembro.
+
+**Configuración de la API** (variables de entorno; en el compose ya están cableadas):
+
+```
+LiveKit__Url=<URL interna de LiveKit, p. ej. http://livekit:7880>
+LiveKit__PublicUrl=<URL que ve el navegador, p. ej. ws://localhost:7880>
+LiveKit__ApiKey=<clave de la API de LiveKit>
+LiveKit__ApiSecret=<secreto, 32 bytes o más>
+```
+
+Opcionales: `LiveKit__TokenMinutes` (10), `LiveKit__MaxParticipantsPerRoom` (25), `LiveKit__RequestTimeoutSeconds` (3), `LiveKit__ReconcileSeconds` (60) `RateLimiting__VoicePermitLimit`/`VoiceWindowSeconds` (tokens: 20 por minuto y usuario) y `RateLimiting__VoiceStatePermitLimit`/`VoiceStateWindowSeconds` (`PUT voice/me`: 120 por minuto y usuario, aparte para no bloquear reconexiones).
+
+**LiveKit en local.** `infra/livekit.yaml` anuncia `rtc.node_ip: 127.0.0.1` y el compose publica 7881/TCP y 7882/UDP solo en 127.0.0.1: sirve para un navegador del mismo equipo que Docker. El webhook apunta a `http://api:8080/api/livekit/webhook` y su clave (solo el nombre, no el secreto) se sustituye al arrancar desde `LIVEKIT_API_KEY`: no hay claves en archivos versionados.
+
+**Qué cambiar en producción (Fase 6, no implementado):** `LIVEKIT_PUBLIC_URL` con `wss://` y TLS; `rtc.node_ip` o `use_external_ip` con la IP pública del servidor; publicar el rango UDP/TCP de medios en esa IP; TURN/TLS (puerto 443) para redes restrictivas; y bloquear `/api/livekit/webhook` desde el exterior (que solo lo alcance LiveKit).
 
 ## API sin contenedor
 
@@ -34,6 +63,10 @@ S3__PublicEndpoint=<URL que ve el navegador; por defecto, S3__Endpoint>
 S3__AccessKey=<clave de acceso>
 S3__SecretKey=<clave secreta>
 S3__Bucket=<bucket; se crea al arrancar si no existe>
+LiveKit__Url=<URL interna de LiveKit, p. ej. http://localhost:7880>
+LiveKit__PublicUrl=<URL de LiveKit que ve el navegador, p. ej. ws://localhost:7880>
+LiveKit__ApiKey=<clave de la API de LiveKit>
+LiveKit__ApiSecret=<secreto de LiveKit, 32 bytes o más>
 Auth__CookieSecure=false            # solo para desarrollo por HTTP
 Database__MigrateOnStartup=true     # aplica las migraciones al arrancar
 ```
@@ -48,11 +81,11 @@ dotnet run --project api/src/Nexora.Api
 dotnet test api/Nexora.slnx
 ```
 
-Usan PostgreSQL, Redis y MinIO reales con Testcontainers (las mismas imágenes que el compose), así que Docker debe estar en marcha.
+Usan PostgreSQL, Redis, MinIO y LiveKit reales con Testcontainers (las mismas imágenes que el compose), así que Docker debe estar en marcha. La prueba con LiveKit real (`LiveKitRealTests`) además levanta el CLI oficial de LiveKit (`livekit/livekit-cli`, fijado por digest) como participante WebRTC y un túnel de Testcontainers (`testcontainers/sshd`) para recibir los webhooks en el equipo de pruebas; no hay un cliente WebRTC razonable en .NET y el audio en navegador se verificará en las e2e del cliente web.
 
 ## Cliente web
 
-React + TypeScript (Vite), con React Router y CSS propio. Cubre la Fase 1: registro e inicio de sesión, servidores, canales (los de voz solo se listan), invitaciones, miembros y roles. El chat llega en la Fase 2.
+React + TypeScript (Vite), con React Router y CSS propio. Cubre la Fase 1 (registro e inicio de sesión, servidores, canales, invitaciones, miembros y roles) y el chat de la Fase 2. Los canales de voz solo se listan: el cliente de voz llega después.
 
 ```
 cd web

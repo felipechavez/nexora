@@ -4,6 +4,7 @@ using Nexora.Api.Common;
 using Nexora.Api.Data;
 using Nexora.Api.Realtime;
 using Nexora.Api.Servers;
+using Nexora.Api.Voice;
 
 namespace Nexora.Api.Channels;
 
@@ -90,12 +91,13 @@ public static class ChannelEndpoints
     }
 
     private static async Task<IResult> Delete(
-        Guid serverId, Guid channelId, NexoraDbContext db, RealtimeNotifier notifier, TimeProvider time,
+        Guid serverId, Guid channelId, NexoraDbContext db, RealtimeNotifier notifier, VoiceCleanupService voice, TimeProvider time,
         System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
     {
         var (_, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Admin, ct);
         if (error is not null) return error;
 
+        VoiceCleanup? cleanup = null;
         int deleted;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
@@ -104,11 +106,19 @@ public static class ChannelEndpoints
                 db.Attachments.Where(a => a.ChannelId == channelId && db.Channels.Any(c => c.Id == channelId && c.ServerId == serverId))
                     .Select(a => a.ObjectKey),
                 time.GetUtcNow(), ct);
+            // Un canal de voz deja una sala en LiveKit: se anota en la misma transacción y se borra después.
+            if (await db.Channels.AnyAsync(c => c.Id == channelId && c.ServerId == serverId && c.Type == ChannelType.Voice, ct))
+            {
+                cleanup = VoiceCleanup.DeleteRoom(serverId, channelId, time);
+                db.VoiceCleanups.Add(cleanup);
+                await db.SaveChangesAsync(ct);
+            }
             deleted = await db.Channels.Where(c => c.Id == channelId && c.ServerId == serverId).ExecuteDeleteAsync(ct);
             if (deleted > 0) await tx.CommitAsync(ct);
         }
         if (deleted == 0) return ApiResults.NotFound("El canal no existe.");
         await notifier.PublishAsync(serverId, ChatEvents.ChannelDeleted, new ChannelDeletedEvent(serverId, channelId));
+        if (cleanup is not null) await voice.TryNowAsync([cleanup]);
         return Results.NoContent();
     }
 }

@@ -6,6 +6,7 @@ using Nexora.Api.Channels;
 using Nexora.Api.Invites;
 using Nexora.Api.Messages;
 using Nexora.Api.Servers;
+using Nexora.Api.Voice;
 
 namespace Nexora.Api.Data;
 
@@ -15,6 +16,7 @@ public class NexoraDbContext(DbContextOptions<NexoraDbContext> options)
     public DbSet<Server> Servers => Set<Server>();
     public DbSet<Member> Members => Set<Member>();
     public DbSet<MembershipRevocation> MembershipRevocations => Set<MembershipRevocation>();
+    public DbSet<VoiceCleanup> VoiceCleanups => Set<VoiceCleanup>();
     public DbSet<Channel> Channels => Set<Channel>();
     public DbSet<Invite> Invites => Set<Invite>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
@@ -54,6 +56,12 @@ public class NexoraDbContext(DbContextOptions<NexoraDbContext> options)
             // Sin claves foráneas: la fila debe sobrevivir al borrado del servidor o del usuario.
             e.HasIndex(r => r.RevokedAt);
             e.HasIndex(r => r.UserId);
+        });
+
+        builder.Entity<VoiceCleanup>(e =>
+        {
+            // Sin claves foráneas: la fila debe sobrevivir al borrado del canal, del servidor o del usuario.
+            e.HasIndex(c => c.CreatedAt);
         });
 
         builder.Entity<Channel>(e =>

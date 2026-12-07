@@ -4,6 +4,7 @@ using Nexora.Api.Common;
 using Nexora.Api.Attachments;
 using Nexora.Api.Data;
 using Nexora.Api.Realtime;
+using Nexora.Api.Voice;
 
 namespace Nexora.Api.Servers;
 
@@ -83,16 +84,20 @@ public static class ServerEndpoints
     }
 
     private static async Task<IResult> Delete(
-        Guid serverId, NexoraDbContext db, RealtimeNotifier notifier, TimeProvider time,
+        Guid serverId, NexoraDbContext db, RealtimeNotifier notifier, VoiceCleanupService voice, TimeProvider time,
         System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
     {
         var (_, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Owner, ct);
         if (error is not null) return error;
 
         var memberIds = await db.Members.AsNoTracking().Where(m => m.ServerId == serverId).Select(m => m.UserId).ToListAsync(ct);
+        var voiceChannels = await db.Channels.AsNoTracking().Where(c => c.ServerId == serverId && c.Type == ChannelType.Voice)
+            .Select(c => c.Id).ToListAsync(ct);
+        var cleanups = voiceChannels.Select(id => VoiceCleanup.DeleteRoom(serverId, id, time)).ToList();
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             db.MembershipRevocations.AddRange(memberIds.Select(id => MemberEndpoints.Revocation(id, serverId, time)));
+            db.VoiceCleanups.AddRange(cleanups); // las salas de LiveKit se borran después (y se reintenta si falla)
             await db.SaveChangesAsync(ct);
             // Los objetos de S3 de todos sus canales se borran después, por el servicio de limpieza.
             await ObjectDeletionQueue.EnqueueAsync(db,
@@ -102,6 +107,7 @@ public static class ServerEndpoints
             await tx.CommitAsync(ct);
         }
         await notifier.ServerDeletedAsync(serverId, memberIds);
+        await voice.TryNowAsync(cleanups);
         return Results.NoContent();
     }
 }

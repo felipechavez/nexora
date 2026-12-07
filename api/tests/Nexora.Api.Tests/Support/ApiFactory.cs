@@ -9,10 +9,12 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Nexora.Api.Auth;
 using Nexora.Api.Data;
 using Nexora.Api.Servers;
+using Nexora.Api.Voice;
 
 namespace Nexora.Api.Tests.Support;
 
@@ -40,6 +42,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         ["Jwt:SigningKey"] = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
     };
 
+    /// <summary>Clave y secreto de LiveKit de la API de prueba (generados por fábrica; no son reales).</summary>
+    public string LiveKitKey { get; } = "nx" + Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
+    public string LiveKitSecret { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+    /// <summary>Doble de RoomService. Si es null, la API habla con el LiveKit de Settings (prueba con LiveKit real).</summary>
+    public FakeLiveKitRooms? FakeRooms { get; set; } = new();
+
     /// <summary>Todo lo que la API ha registrado (mensaje formateado y excepción), para comprobar que no filtra datos.</summary>
     public System.Collections.Concurrent.ConcurrentQueue<string> Logs { get; } = new();
 
@@ -49,6 +58,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     public async Task InitializeAsync()
     {
         Settings["ConnectionStrings:Default"] = await SharedPostgres.CreateDatabaseAsync();
+        Settings["LiveKit:Url"] = "http://127.0.0.1:7880";
+        Settings["LiveKit:PublicUrl"] = "ws://localhost:7880";
+        Settings["LiveKit:ApiKey"] = LiveKitKey;
+        Settings["LiveKit:ApiSecret"] = LiveKitSecret;
+        Settings["LiveKit:RequestTimeoutSeconds"] = "2";
         Settings["Redis:ConnectionString"] = await SharedRedis.ConnectionStringAsync();
         // Prefijo y bucket propios: las fábricas comparten Redis y MinIO pero no se ven entre sí.
         Settings["Redis:Prefix"] = "t" + Guid.NewGuid().ToString("N")[..12];
@@ -68,7 +82,15 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         builder.UseEnvironment("Production");
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(Settings));
-        builder.ConfigureServices(services => ConfigureTestServices?.Invoke(services));
+        builder.ConfigureServices(services =>
+        {
+            if (FakeRooms is not null)
+            {
+                services.RemoveAll<ILiveKitRooms>();
+                services.AddSingleton<ILiveKitRooms>(FakeRooms);
+            }
+            ConfigureTestServices?.Invoke(services);
+        });
         builder.ConfigureLogging(logging => logging.AddProvider(new CaptureLoggerProvider(Logs)));
     }
 
@@ -163,6 +185,7 @@ public sealed class Session
     public Task<HttpResponseMessage> Post(string url, object? body = null) => SendAsync(HttpMethod.Post, url, body ?? new { });
     public Task<HttpResponseMessage> Patch(string url, object body) => SendAsync(HttpMethod.Patch, url, body);
     public Task<HttpResponseMessage> Delete(string url) => SendAsync(HttpMethod.Delete, url);
+    public Task<HttpResponseMessage> Put(string url, object body) => SendAsync(HttpMethod.Put, url, body);
 
     public static Task<HttpResponseMessage> RefreshWith(HttpClient http, string? cookie)
     {

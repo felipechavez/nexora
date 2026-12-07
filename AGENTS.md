@@ -2,7 +2,7 @@
 
 Aplicación tipo Discord: chat de texto, voz y pantalla compartida.
 
-**Estado:** Fase 1 completada en `api/` e `infra/` (auth, servidores, canales, miembros, invitaciones, compose local) y backend de la Fase 2 en `api/` (mensajes, SignalR con backplane de Redis, presencia, adjuntos en MinIO por S3 y no leídos); `web/` tiene el cliente de la Fase 1 (login, servidores, canales, invitaciones y miembros; sin chat). La arquitectura y las fases están en [plan-arquitectura-y-fases.md](plan-arquitectura-y-fases.md); léelo antes de proponer diseño o dependencias.
+**Estado:** Fase 1 completada en `api/` e `infra/` (auth, servidores, canales, miembros, invitaciones, compose local), Fase 2 completa (backend en `api/`: mensajes, SignalR con backplane de Redis, presencia, adjuntos en MinIO por S3 y no leídos; cliente de chat en `web/`) y backend de la Fase 3 (voz) en `api/` e `infra/`: tokens de LiveKit, webhooks firmados, estado de voz en Redis con `VoiceStateChanged`, revocación por RoomService con outbox y reconciliación. `web/` aún no tiene voz. El contrato de voz está en el README. La arquitectura y las fases están en [plan-arquitectura-y-fases.md](plan-arquitectura-y-fases.md); léelo antes de proponer diseño o dependencias.
 
 ## Arquitectura prevista
 
@@ -78,6 +78,6 @@ Los cambios triviales no necesitan el flujo completo.
 - Haz solo lo pedido, sin refactorizaciones ni dependencias adicionales.
 - No afirmes que algo funciona sin haberlo ejecutado.
 - Comandos:
-  - `api/`: `dotnet build api/Nexora.slnx` y `dotnet test api/Nexora.slnx`. Las pruebas usan Testcontainers (PostgreSQL, Redis y MinIO): necesitan Docker en marcha.
+  - `api/`: `dotnet build api/Nexora.slnx` y `dotnet test api/Nexora.slnx`. Las pruebas usan Testcontainers (PostgreSQL, Redis, MinIO y LiveKit): necesitan Docker en marcha.
   - `infra/`: copia `infra/.env.example` a `infra/.env` (ignorado por git) y rellena los secretos; luego `docker compose -f infra/docker-compose.yml up -d --build` y `docker compose -f infra/docker-compose.yml down -v`.
   - `web/` (desde `web/`, con Node 22): `npm ci`, `npm run build` (comprueba tipos y compila), `npm run lint` y `npm test` (Vitest). `npm run test:e2e` (Playwright, Chromium; requiere la API levantada con docker compose, `AUTH_COOKIE_SECURE=false` y `RATE_LIMITING_ENABLED=false` en `infra/.env`, este último solo en local y nunca en producción; ver README). `npm run dev` levanta Vite con proxy de `/api` y `/health` a `VITE_API_TARGET` (por defecto `http://localhost:8080`; ver `web/.env.example`).

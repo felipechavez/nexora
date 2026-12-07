@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Nexora.Api.Common;
 using Nexora.Api.Data;
 using Nexora.Api.Realtime;
+using Nexora.Api.Voice;
 
 namespace Nexora.Api.Servers;
 
@@ -64,7 +65,7 @@ public static class MemberEndpoints
         new() { Id = Guid.NewGuid(), UserId = userId, ServerId = serverId, RevokedAt = time.GetUtcNow() };
 
     private static async Task<IResult> Kick(
-        Guid serverId, Guid userId, NexoraDbContext db, RealtimeNotifier notifier, TimeProvider time,
+        Guid serverId, Guid userId, NexoraDbContext db, RealtimeNotifier notifier, VoiceCleanupService voice, TimeProvider time,
         System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
     {
         var (caller, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Admin, ct);
@@ -82,13 +83,16 @@ public static class MemberEndpoints
 
         db.Members.Remove(target);
         db.MembershipRevocations.Add(Revocation(userId, serverId, time)); // misma transacción que el borrado
+        var cleanup = VoiceCleanup.RemoveUser(serverId, userId, null, time); // y la salida de las salas de voz
+        db.VoiceCleanups.Add(cleanup);
         await db.SaveChangesAsync(ct);
         await notifier.MemberLeftAsync(serverId, userId, notifyUser: true);
+        await voice.TryNowAsync([cleanup]);
         return Results.NoContent();
     }
 
     private static async Task<IResult> Leave(
-        Guid serverId, NexoraDbContext db, RealtimeNotifier notifier, TimeProvider time,
+        Guid serverId, NexoraDbContext db, RealtimeNotifier notifier, VoiceCleanupService voice, TimeProvider time,
         System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
     {
         var (member, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Member, ct);
@@ -96,14 +100,17 @@ public static class MemberEndpoints
         if (member!.Role == ServerRole.Owner)
             return ApiResults.Forbidden("El propietario no puede abandonar el servidor.");
 
+        var cleanup = VoiceCleanup.RemoveUser(serverId, member.UserId, null, time);
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             await db.Members.Where(m => m.ServerId == serverId && m.UserId == member.UserId).ExecuteDeleteAsync(ct);
             db.MembershipRevocations.Add(Revocation(member.UserId, serverId, time));
+            db.VoiceCleanups.Add(cleanup);
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
         }
         await notifier.MemberLeftAsync(serverId, member.UserId, notifyUser: false);
+        await voice.TryNowAsync([cleanup]);
         return Results.NoContent();
     }
 }

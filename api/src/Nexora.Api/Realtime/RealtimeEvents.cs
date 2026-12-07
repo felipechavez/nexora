@@ -1,6 +1,7 @@
 using Nexora.Api.Channels;
 using Nexora.Api.Messages;
 using Nexora.Api.Servers;
+using Nexora.Api.Voice;
 
 namespace Nexora.Api.Realtime;
 
@@ -23,6 +24,11 @@ namespace Nexora.Api.Realtime;
 /// recibe además el suyo directamente (es lo último que le llega de ese servidor); quien abandona, no.</item>
 /// <item>MemberRoleChanged: <see cref="MemberRoleChangedEvent"/> {serverId, userId, role}.</item>
 /// <item>ServerDeleted: <see cref="ServerDeletedEvent"/> {serverId}. Se envía a las conexiones de todos los miembros y después salen del grupo.</item>
+/// <item>VoiceStateChanged: <see cref="VoiceStateEvent"/> {serverId, channelId, version, participants: [{userId,
+/// displayName, selfMute, selfDeaf}]}. Estado COMPLETO del canal de voz tras el cambio (entra, sale, silencio, sala
+/// cerrada), no un delta: es idempotente. Cada canal tiene su propia «version», que solo crece; el cliente descarta
+/// los eventos con una versión menor o igual a la que ya tiene (el estado inicial de GET /voice trae la suya).
+/// Los participantes van por orden de entrada. Lo difunden los webhooks de LiveKit y los cambios de silencio.</item>
 /// </list>
 /// Métodos del cliente (invocables): <c>Typing(serverId, channelId)</c>.
 /// </summary>
@@ -41,6 +47,7 @@ public static class ChatEvents
     public const string MemberLeft = "MemberLeft";
     public const string MemberRoleChanged = "MemberRoleChanged";
     public const string ServerDeleted = "ServerDeleted";
+    public const string VoiceStateChanged = "VoiceStateChanged";
 }
 
 public sealed record ReadyEvent(IReadOnlyList<Guid> ServerIds);
@@ -55,3 +62,4 @@ public sealed record MemberJoinedEvent(Guid ServerId, MemberResponse Member);
 public sealed record MemberLeftEvent(Guid ServerId, Guid UserId);
 public sealed record MemberRoleChangedEvent(Guid ServerId, Guid UserId, ServerRole Role);
 public sealed record ServerDeletedEvent(Guid ServerId);
+public sealed record VoiceStateEvent(Guid ServerId, Guid ChannelId, long Version, IReadOnlyList<VoiceParticipant> Participants);

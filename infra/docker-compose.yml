@@ -25,6 +25,11 @@ services:
       S3__SecretKey: ${MINIO_ROOT_PASSWORD:?definelo-en-infra-env}
       S3__Bucket: nexora-attachments
       S3__CorsAllowedOrigins__0: ${WEB_ORIGIN:-http://localhost:5173}
+      # LiveKit: la API usa la URL interna (RoomService) y entrega al navegador la pública.
+      LiveKit__Url: http://livekit:7880
+      LiveKit__PublicUrl: ${LIVEKIT_PUBLIC_URL:-ws://localhost:7880}
+      LiveKit__ApiKey: ${LIVEKIT_API_KEY:?definelo-en-infra-env}
+      LiveKit__ApiSecret: ${LIVEKIT_API_SECRET:?definelo-en-infra-env}
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
@@ -93,9 +98,13 @@ services:
 
   livekit:
     image: livekit/livekit-server:v1.9.0
-    command: ["--config", "/etc/livekit.yaml"]
+    # El YAML necesita el nombre de la clave para firmar los webhooks: se sustituye ${NEXORA_WEBHOOK_API_KEY} al
+    # arrancar (sed) y se escribe en /tmp, así el valor no está en ningún archivo versionado.
+    # La clave debe ser alfanumérica (si no, el sed la interpretaría): si no lo es, el contenedor falla al arrancar.
+    entrypoint: ["/bin/sh", "-c", "case \"$$NEXORA_WEBHOOK_API_KEY\" in ''|*[!A-Za-z0-9]*) echo 'LIVEKIT_API_KEY debe ser alfanumerica' >&2; exit 1;; esac; sed \"s|[$$]{NEXORA_WEBHOOK_API_KEY}|$$NEXORA_WEBHOOK_API_KEY|g\" /etc/livekit.yaml > /tmp/livekit.yaml && exec /livekit-server --config /tmp/livekit.yaml"]
     environment:
       LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?definelo-en-infra-env}: ${LIVEKIT_API_SECRET:?definelo-en-infra-env}"
+      NEXORA_WEBHOOK_API_KEY: ${LIVEKIT_API_KEY:?definelo-en-infra-env}
     ports:
       - "127.0.0.1:7880:7880"
       - "127.0.0.1:7881:7881"

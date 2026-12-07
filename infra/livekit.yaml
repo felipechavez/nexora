@@ -1,8 +1,17 @@
-# Configuración de LiveKit para desarrollo local. Las claves llegan por LIVEKIT_KEYS (ver docker-compose.yml).
+# Configuración de LiveKit para desarrollo local. El par de claves llega por LIVEKIT_KEYS (ver docker-compose.yml).
 port: 7880
 rtc:
   tcp_port: 7881
   udp_port: 7882
   use_external_ip: false
+  # Dirección que LiveKit anuncia al navegador como candidata ICE. 127.0.0.1 sirve solo para un navegador del
+  # mismo equipo que Docker (los puertos 7881/7882 se publican en 127.0.0.1). En producción: la IP pública (Fase 6).
+  node_ip: 127.0.0.1
+webhook:
+  # Solo el NOMBRE de la clave (el secreto se saca de LIVEKIT_KEYS). El compose sustituye el marcador al arrancar,
+  # a partir de la variable de entorno, para no escribirlo en un archivo versionado.
+  api_key: ${NEXORA_WEBHOOK_API_KEY}
+  urls:
+    - http://api:8080/api/livekit/webhook
 logging:
   level: info

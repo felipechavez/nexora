@@ -40,6 +40,14 @@ public sealed class RateLimitingOptions
     /// <summary>Solicitudes de subida de adjuntos: máximo por usuario y ventana.</summary>
     public int UploadsPermitLimit { get; set; } = 10;
     public int UploadsWindowSeconds { get; set; } = 60;
+
+    /// <summary>Emisión de tokens de voz: máximo por usuario y ventana.</summary>
+    public int VoicePermitLimit { get; set; } = 20;
+    public int VoiceWindowSeconds { get; set; } = 60;
+
+    /// <summary>Cambios de silencio/ensordecimiento (PUT voice/me): más holgado, aparte del token para no bloquear reconexiones.</summary>
+    public int VoiceStatePermitLimit { get; set; } = 120;
+    public int VoiceStateWindowSeconds { get; set; } = 60;
 }
 
 public sealed class RedisOptions
@@ -120,4 +128,40 @@ public sealed class AttachmentOptions
     public int DownloadUrlMinutes { get; set; } = 5;
     public int PendingTtlHours { get; set; } = 24;
     public int CleanupIntervalSeconds { get; set; } = 300;
+}
+
+public sealed class LiveKitOptions
+{
+    public const string Section = "LiveKit";
+
+    /// <summary>URL interna a la que se conecta la API (en el compose, http://livekit:7880): RoomService.</summary>
+    public string Url { get; set; } = string.Empty;
+
+    /// <summary>URL pública que usa el navegador para conectar (WebSocket). Distinta de la interna.</summary>
+    public string PublicUrl { get; set; } = string.Empty;
+
+    /// <summary>Clave y secreto de la API de LiveKit. Firman los tokens y verifican los webhooks. El secreto nunca llega al cliente.</summary>
+    public string ApiKey { get; set; } = string.Empty;
+    public string ApiSecret { get; set; } = string.Empty;
+
+    /// <summary>Vida del token de acceso a la sala. Solo vale para entrar; una conexión ya abierta no caduca con él.</summary>
+    public int TokenMinutes { get; set; } = 10;
+
+    /// <summary>Máximo de participantes por sala (lo aplica LiveKit al crearla y la API lo comprueba antes de emitir el token).</summary>
+    public int MaxParticipantsPerRoom { get; set; } = 25;
+
+    /// <summary>
+    /// Tope de cada llamada a LiveKit dentro de una petición HTTP. Pasado el tiempo la petición sigue y la
+    /// reconciliación periódica y la outbox (VoiceCleanups) corrigen lo pendiente.
+    /// </summary>
+    public int RequestTimeoutSeconds { get; set; } = 3;
+
+    /// <summary>Cada cuánto se reconcilia el estado de voz con LiveKit y se reintenta la outbox.</summary>
+    public int ReconcileSeconds { get; set; } = 60;
+
+    /// <summary>Las limpiezas pendientes que siguen fallando pasado este tiempo se descartan (lo cubre la reconciliación).</summary>
+    public int CleanupRetentionHours { get; set; } = 24;
+
+    /// <summary>Tamaño máximo del cuerpo de un webhook.</summary>
+    public int WebhookMaxBodyBytes { get; set; } = 64 * 1024;
 }

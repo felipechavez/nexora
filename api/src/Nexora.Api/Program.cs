@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Livekit.Server.Sdk.Dotnet;
 using Microsoft.IdentityModel.Tokens;
 using Nexora.Api.Attachments;
 using Nexora.Api.Auth;
@@ -15,6 +16,7 @@ using Nexora.Api.Invites;
 using Nexora.Api.Messages;
 using Nexora.Api.Realtime;
 using Nexora.Api.Servers;
+using Nexora.Api.Voice;
 using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -46,6 +48,16 @@ services.AddOptions<S3Options>().Bind(config.GetSection(S3Options.Section))
         "S3:Endpoint, S3:AccessKey, S3:SecretKey y S3:Bucket son obligatorios.")
     .ValidateOnStart();
 services.AddOptions<AttachmentOptions>().Bind(config.GetSection(AttachmentOptions.Section));
+services.AddOptions<LiveKitOptions>().Bind(config.GetSection(LiveKitOptions.Section))
+    .Validate(o => Uri.TryCreate(o.Url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https" or "ws" or "wss",
+        "LiveKit:Url es obligatoria (URL interna, p. ej. http://livekit:7880).")
+    .Validate(o => Uri.TryCreate(o.PublicUrl, UriKind.Absolute, out var u) && u.Scheme is "http" or "https" or "ws" or "wss",
+        "LiveKit:PublicUrl es obligatoria (URL que ve el navegador, p. ej. ws://localhost:7880).")
+    .Validate(o => !string.IsNullOrWhiteSpace(o.ApiKey) && Encoding.UTF8.GetByteCount(o.ApiSecret) >= 32,
+        "LiveKit:ApiKey es obligatoria y LiveKit:ApiSecret debe tener al menos 32 bytes.")
+    .Validate(o => o.TokenMinutes > 0 && o.MaxParticipantsPerRoom > 0 && o.RequestTimeoutSeconds > 0,
+        "LiveKit:TokenMinutes, MaxParticipantsPerRoom y RequestTimeoutSeconds deben ser positivos.")
+    .ValidateOnStart();
 services.AddSingleton(TimeProvider.System);
 
 // Redis: estado de conexiones y presencia, y backplane de SignalR (una sola conexión compartida).
@@ -71,6 +83,22 @@ services.AddOptions<Microsoft.AspNetCore.SignalR.StackExchangeRedis.RedisOptions
         signalr.Configuration.ChannelPrefix = RedisChannel.Literal($"{redis.Value.Prefix}:signalr");
         signalr.ConnectionFactory = _ => Task.FromResult(multiplexer);
     });
+
+// Voz: LiveKit (RoomService para sacar gente y borrar salas, webhooks firmados) y estado visible en Redis.
+services.AddHttpClient("livekit").ConfigureHttpClient((sp, client) =>
+    client.Timeout = TimeSpan.FromSeconds(Math.Max(1, sp.GetRequiredService<IOptions<LiveKitOptions>>().Value.RequestTimeoutSeconds)));
+services.AddSingleton<ILiveKitRooms, LiveKitRooms>();
+services.AddSingleton(sp =>
+{
+    var livekit = sp.GetRequiredService<IOptions<LiveKitOptions>>().Value;
+    return new WebhookReceiver(livekit.ApiKey, livekit.ApiSecret);
+});
+services.AddSingleton<VoiceState>();
+services.AddSingleton<VoiceEventPublisher>();
+services.AddSingleton<VoiceCleanupService>();
+services.AddSingleton<VoiceWebhookHandler>();
+services.AddSingleton<VoiceReconciliationService>();
+services.AddHostedService(sp => sp.GetRequiredService<VoiceReconciliationService>());
 
 // Almacenamiento de objetos (S3 estándar) y limpieza de adjuntos.
 services.AddSingleton<IObjectStorage, S3ObjectStorage>();
@@ -165,6 +193,8 @@ services.AddRateLimiter(limiter =>
     AddUserPolicy("messages", o => (o.MessagesPermitLimit, o.MessagesWindowSeconds));
     AddUserPolicy("message-edits", o => (o.EditsPermitLimit, o.EditsWindowSeconds));
     AddUserPolicy("uploads", o => (o.UploadsPermitLimit, o.UploadsWindowSeconds));
+    AddUserPolicy("voice", o => (o.VoicePermitLimit, o.VoiceWindowSeconds));
+    AddUserPolicy("voice-state", o => (o.VoiceStatePermitLimit, o.VoiceStateWindowSeconds));
     limiter.OnRejected = async (context, ct) =>
     {
         context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
@@ -209,6 +239,8 @@ InviteEndpoints.Map(app);
 MessageEndpoints.Map(app);
 AttachmentEndpoints.Map(app);
 ReadStateEndpoints.Map(app);
+VoiceEndpoints.Map(app);
+VoiceWebhookEndpoint.Map(app);
 app.MapHub<ChatHub>("/hubs/chat");
 
 app.Run();
