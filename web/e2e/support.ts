@@ -134,6 +134,30 @@ export async function crearCanal(request: APIRequestContext, usuario: Usuario, s
   await comprobar(respuesta, "No se pudo crear el canal de prueba");
 }
 
+/** Canal de voz (`type: "Voice"` en la API). Devuelve su ID. */
+export async function crearCanalDeVoz(request: APIRequestContext, usuario: Usuario, serverId: string, nombre: string): Promise<{ id: string; name: string }> {
+  const respuesta = await request.post(`/api/servers/${serverId}/channels`, {
+    headers: autorizacion(usuario.token),
+    data: { name: nombre, type: "Voice" },
+  });
+  await comprobar(respuesta, "No se pudo crear el canal de voz de prueba");
+  return (await respuesta.json()) as { id: string; name: string };
+}
+
+export async function borrarCanal(request: APIRequestContext, usuario: Usuario, serverId: string, channelId: string): Promise<void> {
+  await comprobar(
+    await request.delete(`/api/servers/${serverId}/channels/${channelId}`, { headers: autorizacion(usuario.token) }),
+    "No se pudo borrar el canal de prueba",
+  );
+}
+
+export async function expulsarMiembro(request: APIRequestContext, propietario: Usuario, serverId: string, userId: string): Promise<void> {
+  await comprobar(
+    await request.delete(`/api/servers/${serverId}/members/${userId}`, { headers: autorizacion(propietario.token) }),
+    "No se pudo expulsar al miembro de prueba",
+  );
+}
+
 export async function cambiarRol(request: APIRequestContext, propietario: Usuario, serverId: string, userId: string, role: "Admin" | "Member"): Promise<void> {
   const respuesta = await request.patch(`/api/servers/${serverId}/members/${userId}`, {
     headers: autorizacion(propietario.token),
