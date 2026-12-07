@@ -2,7 +2,7 @@
 
 Aplicación tipo Discord para una comunidad privada: chat de texto, voz y pantalla compartida. Arquitectura y fases en [plan-arquitectura-y-fases.md](plan-arquitectura-y-fases.md).
 
-Estado: Fases 1 y 2 completas (API, infraestructura y cliente web con chat) y backend de la Fase 3 (voz con LiveKit: tokens, estado visible por webhooks y revocación). El cliente web de voz (Fase 3) y la pantalla compartida (Fase 4) llegan después.
+Estado: Fases 1 y 2 completas (API, infraestructura y cliente web con chat) y Fase 3 completa: backend (voz con LiveKit: tokens, estado visible por webhooks y revocación) y cliente web de voz. La pantalla compartida es la Fase 4.
 
 ## Requisitos
 
@@ -81,11 +81,11 @@ dotnet run --project api/src/Nexora.Api
 dotnet test api/Nexora.slnx
 ```
 
-Usan PostgreSQL, Redis, MinIO y LiveKit reales con Testcontainers (las mismas imágenes que el compose), así que Docker debe estar en marcha. La prueba con LiveKit real (`LiveKitRealTests`) además levanta el CLI oficial de LiveKit (`livekit/livekit-cli`, fijado por digest) como participante WebRTC y un túnel de Testcontainers (`testcontainers/sshd`) para recibir los webhooks en el equipo de pruebas; no hay un cliente WebRTC razonable en .NET y el audio en navegador se verificará en las e2e del cliente web.
+Usan PostgreSQL, Redis, MinIO y LiveKit reales con Testcontainers (las mismas imágenes que el compose), así que Docker debe estar en marcha. La prueba con LiveKit real (`LiveKitRealTests`) además levanta el CLI oficial de LiveKit (`livekit/livekit-cli`, fijado por digest) como participante WebRTC y un túnel de Testcontainers (`testcontainers/sshd`) para recibir los webhooks en el equipo de pruebas; no hay un cliente WebRTC razonable en .NET y el audio en navegador se verifica en las e2e del cliente web (`web/e2e/voz.spec.ts`).
 
 ## Cliente web
 
-React + TypeScript (Vite), con React Router y CSS propio. Cubre la Fase 1 (registro e inicio de sesión, servidores, canales, invitaciones, miembros y roles) y el chat de la Fase 2. Los canales de voz solo se listan: el cliente de voz llega después.
+React + TypeScript (Vite), con React Router y CSS propio. Cubre la Fase 1 (registro e inicio de sesión, servidores, canales, invitaciones, miembros y roles), el chat de la Fase 2 y la voz de la Fase 3 (sin pantalla compartida, que llega en la Fase 4).
 
 ```
 cd web
@@ -96,6 +96,13 @@ npm run dev        # http://localhost:5173
 En desarrollo, Vite hace de proxy de `/api` y `/health` hacia la API (por defecto `http://localhost:8080`), así que es el mismo origen y no hace falta CORS. Para otro destino: `cp .env.example .env.local` y cambia `VITE_API_TARGET`.
 
 El access token vive solo en memoria; la sesión se restaura con la cookie HttpOnly de refresh. Los refresh se serializan (una sola petición en vuelo por pestaña y `navigator.locks` entre pestañas) porque la API trata dos refresh simultáneos con la misma cookie como reutilización y revoca la sesión.
+
+**Voz.** Un clic en un canal de voz pide un token a la API (`POST .../voice/token`), se conecta a LiveKit con `livekit-client` y publica el micrófono. Solo hay una sala a la vez: entrar en otro canal desconecta del anterior y conserva el silencio y el ensordecido. Junto a cada canal de voz se ve quién está dentro (con iconos de silenciado y ensordecido), aunque no estés tú; el estado viene de `GET /voice` (se recarga tras cada `Ready`) y del evento `VoiceStateChanged`, descartando versiones menores o iguales a la que ya se tiene. El panel de voz, debajo del contenido, muestra canal, servidor, estado (conectando, conectado, reconectando) y los botones Silenciar, Ensordecer y Desconectar; también permite elegir micrófono y altavoz (se recuerda solo el `deviceId` en localStorage; sin `setSinkId`, p. ej. Firefox, se usa el altavoz del sistema).
+
+- Sin permiso de micrófono (o sin micrófono) se entra solo escuchando y los demás te ven silenciado; «Activar micrófono» lo reintenta.
+- Ensordecer silencia al momento todo el audio remoto y el micrófono; al quitarlo se restaura el silencio previo. Silenciar y ensordecer se aplican primero a la pista local y después se avisa con `PUT .../voice/me` (con reintentos); si el micrófono no se puede cerrar, se deshace el cambio y se avisa.
+- Se desconecta al cerrar sesión, al cerrar la pestaña, al perder la membresía (expulsión, abandono, borrado del servidor) y al borrar el canal. Las reconexiones internas de LiveKit no piden token nuevo; si la sala se pierde del todo, se informa y se ofrece «Volver a entrar» (no hay reconexión en bucle).
+- El token y la URL de LiveKit nunca se escriben en la consola (`livekit-client` va con el registro silenciado).
 
 ```
 npm run build      # tsc + vite build
@@ -116,6 +123,8 @@ E2E_TRACE=1 npm run test:e2e   # trazas de Playwright (por defecto desactivadas)
 ```
 
 **Las trazas (`E2E_TRACE=1` o `--trace`) contienen las contraseñas efímeras de prueba y las cabeceras `Authorization: Bearer`.** No las adjuntes a issues, PR ni artefactos públicos de CI. `npm run lint` comprueba también los tipos de `e2e/`.
+
+Las pruebas de voz (`e2e/voz.spec.ts`) usan el LiveKit real del compose y el micrófono falso de Chromium: la configuración de Playwright añade `--use-fake-ui-for-media-stream` y `--use-fake-device-for-media-stream` y concede el permiso `microphone`. Necesitan que el navegador alcance LiveKit (`LIVEKIT_PUBLIC_URL`, `ws://localhost:7880`, y los puertos 7881/7882) y, como el resto, `RATE_LIMITING_ENABLED=false` en local: cada prueba registra 3 o 4 usuarios.
 
 Un enlace `/invite/<código>` rellena el código en el registro o, con sesión iniciada, acepta la invitación.
 

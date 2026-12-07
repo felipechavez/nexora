@@ -2,14 +2,14 @@
 
 Aplicación tipo Discord: chat de texto, voz y pantalla compartida.
 
-**Estado:** Fase 1 completada en `api/` e `infra/` (auth, servidores, canales, miembros, invitaciones, compose local), Fase 2 completa (backend en `api/`: mensajes, SignalR con backplane de Redis, presencia, adjuntos en MinIO por S3 y no leídos; cliente de chat en `web/`) y backend de la Fase 3 (voz) en `api/` e `infra/`: tokens de LiveKit, webhooks firmados, estado de voz en Redis con `VoiceStateChanged`, revocación por RoomService con outbox y reconciliación. `web/` aún no tiene voz. El contrato de voz está en el README. La arquitectura y las fases están en [plan-arquitectura-y-fases.md](plan-arquitectura-y-fases.md); léelo antes de proponer diseño o dependencias.
+**Estado:** Fase 1 completada en `api/` e `infra/` (auth, servidores, canales, miembros, invitaciones, compose local), Fase 2 completa (backend en `api/`: mensajes, SignalR con backplane de Redis, presencia, adjuntos en MinIO por S3 y no leídos; cliente de chat en `web/`) y Fase 3 (voz) completa: backend en `api/` e `infra/` (tokens de LiveKit, webhooks firmados, estado de voz en Redis con `VoiceStateChanged`, revocación por RoomService con outbox y reconciliación) y `web/` ya tiene el cliente de voz (`web/src/voice/`: sala de LiveKit con `livekit-client`, estado por servidor, panel de voz y dispositivos); la pantalla compartida es la Fase 4. El contrato de voz está en el README. La arquitectura y las fases están en [plan-arquitectura-y-fases.md](plan-arquitectura-y-fases.md); léelo antes de proponer diseño o dependencias.
 
 ## Arquitectura prevista
 
 | Carpeta | Contenido |
 |---|---|
 | `api/` | ASP.NET Core + SignalR: auth, servidores, canales, mensajes, permisos |
-| `web/` | Cliente web en TypeScript + SDK JS de LiveKit |
+| `web/` | Cliente web en TypeScript + SDK JS de LiveKit (`livekit-client`) |
 | `infra/` | docker-compose: API, base de datos, Redis, MinIO, LiveKit |
 
 - Los medios (voz, video, pantalla) pasan siempre por LiveKit; no se implementa WebRTC propio.
@@ -80,4 +80,4 @@ Los cambios triviales no necesitan el flujo completo.
 - Comandos:
   - `api/`: `dotnet build api/Nexora.slnx` y `dotnet test api/Nexora.slnx`. Las pruebas usan Testcontainers (PostgreSQL, Redis, MinIO y LiveKit): necesitan Docker en marcha.
   - `infra/`: copia `infra/.env.example` a `infra/.env` (ignorado por git) y rellena los secretos; luego `docker compose -f infra/docker-compose.yml up -d --build` y `docker compose -f infra/docker-compose.yml down -v`.
-  - `web/` (desde `web/`, con Node 22): `npm ci`, `npm run build` (comprueba tipos y compila), `npm run lint` y `npm test` (Vitest). `npm run test:e2e` (Playwright, Chromium; requiere la API levantada con docker compose, `AUTH_COOKIE_SECURE=false` y `RATE_LIMITING_ENABLED=false` en `infra/.env`, este último solo en local y nunca en producción; ver README). `npm run dev` levanta Vite con proxy de `/api` y `/health` a `VITE_API_TARGET` (por defecto `http://localhost:8080`; ver `web/.env.example`).
+  - `web/` (desde `web/`, con Node 22): `npm ci`, `npm run build` (comprueba tipos y compila), `npm run lint` y `npm test` (Vitest). `npm run test:e2e` (Playwright, Chromium; requiere la API levantada con docker compose, `AUTH_COOKIE_SECURE=false` y `RATE_LIMITING_ENABLED=false` en `infra/.env`, este último solo en local y nunca en producción; ver README). Las e2e de voz (`web/e2e/voz.spec.ts`) necesitan además LiveKit del compose y usan el micrófono falso de Chromium (flags en `playwright.config.ts`). `npm run dev` levanta Vite con proxy de `/api` y `/health` a `VITE_API_TARGET` (por defecto `http://localhost:8080`; ver `web/.env.example`).
