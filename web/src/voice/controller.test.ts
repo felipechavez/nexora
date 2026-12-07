@@ -62,7 +62,7 @@ const B: VoiceTarget = { serverId: "s1", serverName: "Servidor", channelId: "cb"
 function setup(configure?: (room: FakeRoom, index: number) => void) {
   const rooms: FakeRoom[] = [];
   const api = {
-    token: vi.fn(async () => ({ url: "ws://livekit.invalid", token: ["ficticio", "1"].join("-"), room: "r" })),
+    token: vi.fn(async () => ({ url: "ws://livekit.invalid", token: "prueba", room: "r" })),
     setMine: vi.fn<(serverId: string, selfMute: boolean, selfDeaf: boolean) => Promise<void>>(async () => undefined),
   };
   const controller = new VoiceController(api, () => {
