@@ -1,4 +1,4 @@
-import type { Channel, Member, Message, Role } from "../api/types";
+import type { Channel, Member, Message, Role, VoiceChannelSnapshot } from "../api/types";
 
 /** Eventos del hub `/hubs/chat`. Cada uno llega con un solo objeto. */
 export interface HubEvents {
@@ -14,6 +14,8 @@ export interface HubEvents {
   MemberLeft: { serverId: string; userId: string };
   MemberRoleChanged: { serverId: string; userId: string; role: Role };
   ServerDeleted: { serverId: string };
+  /** Estado completo del canal de voz, no un delta. */
+  VoiceStateChanged: VoiceChannelSnapshot & { serverId: string };
 }
 
 /** `Ready` lo emite el cliente al recibir el de la API; `reconnected` es true si ya hubo una conexión previa. */
@@ -23,5 +25,5 @@ export interface ClientEvents extends HubEvents {
 
 export const HUB_EVENT_NAMES: (keyof HubEvents)[] = [
   "MessageCreated", "MessageUpdated", "MessageDeleted", "Typing", "PresenceChanged",
-  "ChannelCreated", "ChannelUpdated", "ChannelDeleted", "MemberJoined", "MemberLeft", "MemberRoleChanged", "ServerDeleted",
+  "ChannelCreated", "ChannelUpdated", "ChannelDeleted", "MemberJoined", "MemberLeft", "MemberRoleChanged", "ServerDeleted", "VoiceStateChanged",
 ];

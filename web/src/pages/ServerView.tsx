@@ -10,6 +10,10 @@ import { Alert } from "../components/Alert";
 import { ConfirmDialog, NameDialog } from "../components/Dialogs";
 import { useLoad } from "../hooks";
 import { useRealtime, useRealtimeEvent } from "../realtime/RealtimeContext";
+import { useAuth } from "../auth/AuthContext";
+import { useVoice } from "../voice/VoiceContext";
+import { VoiceParticipants } from "../voice/VoiceParticipants";
+import { participantsOf } from "../voice/state";
 import { ROLE_LABEL } from "./labels";
 import { useServers } from "./ServersContext";
 
@@ -18,12 +22,15 @@ type Dialog =
   | { kind: "rename"; channel: Channel }
   | { kind: "delete"; channel: Channel };
 
-function ChannelRow({ channel, selected, unread, mentions, canManage, onRename, onDelete }: {
+function ChannelRow({ channel, selected, joined, unread, mentions, canManage, onJoin, onRename, onDelete }: {
   channel: Channel;
   selected: boolean;
+  /** Estás conectado (o conectándote) a este canal de voz. */
+  joined: boolean;
   unread: number;
   mentions: number;
   canManage: boolean;
+  onJoin: () => void;
   onRename: () => void;
   onDelete: () => void;
 }) {
@@ -32,10 +39,7 @@ function ChannelRow({ channel, selected, unread, mentions, canManage, onRename, 
   return (
     <li className="channel-row">
       {voice ? (
-        // Los canales de voz se listan, pero la voz llega en la Fase 3: no hacen nada.
-        <span className="channel disabled" aria-disabled="true" title="La voz llega en la Fase 3">
-          <span className="channel-prefix" aria-hidden="true">{prefix}</span> <span className="visually-hidden">Canal de voz </span>{channel.name}
-        </span>
+        <VoiceChannelButton channel={channel} joined={joined} onJoin={onJoin} prefix={prefix} />
       ) : (
         <Link
           className={`channel${selected ? " active" : ""}${unread > 0 ? " unread" : ""}`}
@@ -54,6 +58,21 @@ function ChannelRow({ channel, selected, unread, mentions, canManage, onRename, 
         </span>
       )}
     </li>
+  );
+}
+
+/** Canal de voz: un clic entra; debajo, quién está dentro (también si tú no lo estás). */
+function VoiceChannelButton({ channel, joined, onJoin, prefix }: { channel: Channel; joined: boolean; onJoin: () => void; prefix: string }) {
+  const { user } = useAuth();
+  const { states, session } = useVoice();
+  const speaking = useMemo(() => new Set(session?.channelId === channel.id ? session.speaking : []), [session, channel.id]);
+  return (
+    <div className="voice-channel">
+      <button type="button" className={`channel voice${joined ? " active" : ""}`} aria-current={joined ? "true" : undefined} onClick={onJoin}>
+        <span className="channel-prefix" aria-hidden="true">{prefix}</span> <span className="visually-hidden">Canal de voz </span>{channel.name}
+      </button>
+      <VoiceParticipants channelName={channel.name} participants={participantsOf(states, channel.id)} speaking={speaking} currentUserId={user?.id} />
+    </div>
   );
 }
 
@@ -76,6 +95,7 @@ export function ServerView() {
   const { serverId = "", channelId } = useParams();
   const { servers } = useServers();
   const { ready } = useRealtime();
+  const voiceChat = useVoice();
   const { unread, refreshServer, notificationPermission, requestNotifications } = useUnread();
   const navigate = useNavigate();
   const server = servers.find((s) => s.id === serverId);
@@ -87,6 +107,20 @@ export function ServerView() {
   useEffect(() => {
     if (ready) refreshServer(serverId);
   }, [ready, serverId, refreshServer]);
+
+  // El estado de voz del servidor se carga al abrirlo y tras cada Ready (el proveedor también lo hace con todos).
+  const { loadServer } = voiceChat;
+  useEffect(() => {
+    if (ready) loadServer(serverId);
+  }, [ready, serverId, loadServer]);
+
+  // Si se renombra el canal de la llamada, el panel de voz lo refleja.
+  const { updateNames } = voiceChat;
+  const sessionChannelId = voiceChat.session?.serverId === serverId ? voiceChat.session.channelId : undefined;
+  const sessionChannel = channels.data?.find((c) => c.id === sessionChannelId);
+  useEffect(() => {
+    if (sessionChannel) updateNames({ serverId, channelId: sessionChannel.id, channelName: sessionChannel.name });
+  }, [serverId, sessionChannel, updateNames]);
 
   useRealtimeEvent("Ready", ({ reconnected }) => {
     members.reload();
@@ -155,9 +189,11 @@ export function ServerView() {
                     key={channel.id}
                     channel={channel}
                     selected={type === "Text" && channel.id === current?.id}
+                    joined={voiceChat.session?.channelId === channel.id && voiceChat.session.status !== "disconnected"}
                     unread={unread[serverId]?.[channel.id]?.unread ?? 0}
                     mentions={unread[serverId]?.[channel.id]?.mentions ?? 0}
                     canManage={canManage}
+                    onJoin={() => voiceChat.join({ serverId, serverName: server.name, channelId: channel.id, channelName: channel.name })}
                     onRename={() => setDialog({ kind: "rename", channel })}
                     onDelete={() => setDialog({ kind: "delete", channel })}
                   />

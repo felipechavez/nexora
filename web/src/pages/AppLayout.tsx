@@ -9,6 +9,8 @@ import { Alert } from "../components/Alert";
 import { NameDialog } from "../components/Dialogs";
 import { useLoad } from "../hooks";
 import { RealtimeProvider, useRealtime, useRealtimeEvent } from "../realtime/RealtimeContext";
+import { VoicePanel } from "../voice/VoicePanel";
+import { VoiceProvider } from "../voice/VoiceContext";
 import { ServersContext, type ServersValue } from "./ServersContext";
 
 /** Ruta protegida: sin sesión redirige a /login; con sesión monta la carcasa. */
@@ -93,53 +95,58 @@ function Shell() {
   return (
     <ServersContext value={value}>
       <UnreadProvider servers={value.servers}>
-        <div className="app">
-          <nav className="rail" aria-label="Servidores">
-            <NavLink to="/" end className="rail-item home" aria-label="Inicio" title="Inicio">N</NavLink>
-            <ul>
-              {value.servers.map((server) => <RailServer key={server.id} server={server} />)}
-            </ul>
-            <button type="button" className="rail-item add" aria-label="Crear servidor" title="Crear servidor" onClick={() => setCreating(true)}>+</button>
-            <div className="rail-user">
-              <span className="avatar" title={user?.displayName} aria-hidden="true">{user?.displayName.charAt(0).toUpperCase()}</span>
-              <span className="visually-hidden">Sesión de {user?.displayName}</span>
-              <button
-                type="button"
-                className="link"
-                onClick={() => {
-                  setLogoutError(null);
-                  logout().catch(() => setLogoutError("No se pudo cerrar la sesión. Inténtalo de nuevo."));
+        <VoiceProvider servers={value.servers} loaded={data !== null}>
+          <div className="app">
+            <nav className="rail" aria-label="Servidores">
+              <NavLink to="/" end className="rail-item home" aria-label="Inicio" title="Inicio">N</NavLink>
+              <ul>
+                {value.servers.map((server) => <RailServer key={server.id} server={server} />)}
+              </ul>
+              <button type="button" className="rail-item add" aria-label="Crear servidor" title="Crear servidor" onClick={() => setCreating(true)}>+</button>
+              <div className="rail-user">
+                <span className="avatar" title={user?.displayName} aria-hidden="true">{user?.displayName.charAt(0).toUpperCase()}</span>
+                <span className="visually-hidden">Sesión de {user?.displayName}</span>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => {
+                    setLogoutError(null);
+                    logout().catch(() => setLogoutError("No se pudo cerrar la sesión. Inténtalo de nuevo."));
+                  }}
+                >
+                  Salir
+                </button>
+                <Alert message={logoutError} />
+              </div>
+            </nav>
+            {status === "reconnecting" && <p className="connection-status" role="status">Reconectando…</p>}
+            {notice && (
+              <div className="notice" role="status">
+                <span>{notice}</span>
+                <button type="button" className="icon" onClick={() => setNotice(null)} aria-label="Cerrar aviso">Cerrar</button>
+              </div>
+            )}
+            <div className="app-main">
+              <div className="app-content">
+                {list.loading ? <p className="splash" role="status">Cargando…</p> : list.error ? <Alert message={list.error.message} /> : <Outlet />}
+              </div>
+              <VoicePanel />
+            </div>
+            {creating && (
+              <NameDialog
+                title="Crear servidor"
+                label="Nombre del servidor"
+                submitLabel="Crear"
+                onClose={() => setCreating(false)}
+                onSubmit={async (name) => {
+                  const server = await serversApi.create(name);
+                  value.upsert(server);
+                  void navigate(`/servers/${server.id}`);
                 }}
-              >
-                Salir
-              </button>
-              <Alert message={logoutError} />
-            </div>
-          </nav>
-          {status === "reconnecting" && <p className="connection-status" role="status">Reconectando…</p>}
-          {notice && (
-            <div className="notice" role="status">
-              <span>{notice}</span>
-              <button type="button" className="icon" onClick={() => setNotice(null)} aria-label="Cerrar aviso">Cerrar</button>
-            </div>
-          )}
-          <div className="app-main">
-            {list.loading ? <p className="splash" role="status">Cargando…</p> : list.error ? <Alert message={list.error.message} /> : <Outlet />}
+              />
+            )}
           </div>
-          {creating && (
-            <NameDialog
-              title="Crear servidor"
-              label="Nombre del servidor"
-              submitLabel="Crear"
-              onClose={() => setCreating(false)}
-              onSubmit={async (name) => {
-                const server = await serversApi.create(name);
-                value.upsert(server);
-                void navigate(`/servers/${server.id}`);
-              }}
-            />
-          )}
-        </div>
+        </VoiceProvider>
       </UnreadProvider>
     </ServersContext>
   );

@@ -95,6 +95,26 @@ export interface Invite {
   createdAt: string;
 }
 
+export interface VoiceParticipant {
+  userId: string;
+  displayName: string;
+  selfMute: boolean;
+  selfDeaf: boolean;
+}
+
+/** Estado de un canal de voz (GET /voice y evento VoiceStateChanged). `version` solo crece. */
+export interface VoiceChannelSnapshot {
+  channelId: string;
+  version: number;
+  participants: VoiceParticipant[];
+}
+
+export interface VoiceGrant {
+  url: string;
+  token: string;
+  room: string;
+}
+
 const RANK: Record<Role, number> = { Member: 0, Admin: 1, Owner: 2 };
 
 /** Indica si `role` alcanza el rol mínimo. Solo para ocultar la UI: la API decide. */

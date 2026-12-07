@@ -2,7 +2,7 @@ import { ApiError } from "./errors";
 import { request } from "./http";
 import { setAccessToken } from "./session";
 import type {
-  AuthResponse, Channel, ChannelType, DownloadTarget, Invite, Member, Message, MessagePage, Role, Server, UnreadCount, UploadTarget,
+  AuthResponse, Channel, ChannelType, DownloadTarget, Invite, Member, Message, MessagePage, Role, Server, UnreadCount, UploadTarget, VoiceChannelSnapshot, VoiceGrant,
 } from "./types";
 
 function startSession(auth: AuthResponse): AuthResponse {
@@ -108,4 +108,14 @@ export const readApi = {
   markRead: (serverId: string, channelId: string, messageId: string) =>
     request<void>(`${channelPath(serverId, channelId)}/read`, { method: "PUT", body: { messageId } }),
   unread: (serverId: string) => request<UnreadCount[]>(`/api/servers/${serverId}/unread`),
+};
+
+export const voiceApi = {
+  /** Token de LiveKit de un solo uso para entrar; pedir el de otro canal saca del anterior. */
+  token: (serverId: string, channelId: string) =>
+    request<VoiceGrant>(`${channelPath(serverId, channelId)}/voice/token`, { method: "POST" }),
+  state: (serverId: string) => request<VoiceChannelSnapshot[]>(`/api/servers/${serverId}/voice`),
+  /** Señal visible para los demás; silenciar la pista de verdad es cosa del cliente. */
+  setMine: (serverId: string, selfMute: boolean, selfDeaf: boolean) =>
+    request<void>(`/api/servers/${serverId}/voice/me`, { method: "PUT", body: { selfMute, selfDeaf } }),
 };
