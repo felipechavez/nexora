@@ -227,6 +227,25 @@ button.notify { width: 100%; margin-top: 1rem; font-size: 0.8rem; }
 button.channel { display: block; width: 100%; text-align: left; background: none; border: 0; min-height: 0; font-weight: inherit; color: var(--muted); }
 button.channel.active { color: var(--text); }
 .voice-channel { flex: 1; min-width: 0; }
+.live-badge { flex: none; padding: 0 0.4rem; border-radius: 4px; background: var(--danger); color: #fff; font-size: 0.65rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.voice-participants button.icon { flex: none; min-height: 1.4rem; padding: 0 0.4rem; }
+.view-switch { display: flex; gap: 0.4rem; margin-top: 0.5rem; }
+.view-switch button { padding: 0.25rem 0.75rem; min-height: 2rem; font-size: 0.85rem; }
+.view-switch button[aria-pressed="true"] { background: var(--accent); color: var(--accent-contrast); }
+.stage { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0.75rem; padding: 0.75rem 1rem; overflow-y: auto; }
+.stage-empty { min-height: 8rem; text-align: center; }
+.stage-viewer { position: relative; display: flex; flex-direction: column; min-height: 0; background: #000; border-radius: 8px; overflow: hidden; }
+.stage-video { display: block; width: 100%; max-height: 65vh; min-height: 8rem; object-fit: contain; background: #000; }
+.stage-viewer:fullscreen { border-radius: 0; }
+.stage-viewer:fullscreen .stage-video { flex: 1; max-height: none; height: 100%; }
+.stage-loading { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--muted); pointer-events: none; }
+.stage-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; padding: 0.4rem 0.6rem; background: var(--bg-2); }
+.stage-title { flex: 1 1 8rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9rem; }
+.stage-toolbar button { padding: 0.25rem 0.75rem; min-height: 2rem; font-size: 0.85rem; }
+.stage-toolbar button[aria-pressed="true"] { background: var(--accent); color: var(--accent-contrast); }
+.stream-list { display: flex; flex-direction: column; gap: 0.25rem; }
+.stream-list li { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.5rem; background: var(--bg-2); border-radius: 6px; }
+.stream-list button { flex: none; padding: 0.25rem 0.75rem; min-height: 2rem; font-size: 0.85rem; }
 .voice-participants { padding: 0 0 0.25rem 1.6rem; }
 .voice-participants li { display: flex; align-items: center; gap: 0.4rem; padding: 0.15rem 0; font-size: 0.9rem; }
 .voice-participants .avatar.small { width: 1.4rem; height: 1.4rem; font-size: 0.7rem; box-shadow: 0 0 0 2px transparent; }

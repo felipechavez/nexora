@@ -27,6 +27,17 @@ public sealed class FakeLiveKitRooms : ILiveKitRooms
     public void Add(string room, Guid userId, string sid = "PA_x", long joinedAtMs = 1000) =>
         Rooms.GetOrAdd(room, _ => []).Add(new LiveKitParticipant(userId.ToString(), sid, joinedAtMs));
 
+    /// <summary>Simula que el participante publica (o deja de publicar, con null) una pista de pantalla compartida.</summary>
+    public void SetScreenShare(string room, Guid userId, string? trackSid)
+    {
+        var list = Rooms[room];
+        lock (list)
+        {
+            var i = list.FindIndex(p => p.Identity == userId.ToString());
+            list[i] = list[i] with { ScreenTrackSid = trackSid };
+        }
+    }
+
     public void AddForeignIdentity(string room) =>
         Rooms.GetOrAdd(room, _ => []).Add(new LiveKitParticipant("identidad-ajena", "PA_x", 1));
 

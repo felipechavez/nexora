@@ -1,11 +1,12 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
 using Nexora.Api.Common;
 using StackExchange.Redis;
 
 namespace Nexora.Api.Voice;
 
-public sealed record VoiceParticipant(Guid UserId, string DisplayName, bool SelfMute, bool SelfDeaf);
+public sealed record VoiceParticipant(Guid UserId, string DisplayName, bool SelfMute, bool SelfDeaf, bool ScreenSharing);
 
 /// <summary>Estado de una sala. <c>Version</c> crece con cada cambio (y nunca retrocede, aunque Redis pierda la clave).</summary>
 public sealed record VoiceApplyResult(bool Changed, long Version, IReadOnlyList<VoiceParticipant> Participants);
@@ -13,7 +14,7 @@ public sealed record VoiceApplyResult(bool Changed, long Version, IReadOnlyList<
 /// <summary>
 /// Estado de voz en Redis, válido con varias instancias:
 /// <list type="bullet">
-/// <item><c>{prefix}:voice:room:{channelId}</c>: hash userId → JSON {n: nombre, m: selfMute, d: selfDeaf, j: entrada (ms), s: sid de LiveKit}.</item>
+/// <item><c>{prefix}:voice:room:{channelId}</c>: hash userId → JSON {n: nombre, m: selfMute, d: selfDeaf, j: entrada (ms), s: sid de LiveKit, h: transmite pantalla, t: sid de la pista de pantalla}.</item>
 /// <item><c>{prefix}:voice:rooms</c>: canales con algún participante (los que reconcilia el servicio periódico).</item>
 /// <item><c>{prefix}:voice:ver:{channelId}</c>: versión del estado del canal (milisegundos de Redis, o el anterior + 1).</item>
 /// <item><c>{prefix}:voice:issued:{userId}</c>: canal del último token emitido al usuario (solo puede estar en uno).</item>
@@ -72,6 +73,31 @@ public sealed class VoiceState(IConnectionMultiplexer redis, IOptions<RedisOptio
               changed = 1
             end
           end
+        elseif op == 'screen' then
+          -- ARGV[3]: '1' empieza / '0' termina; ARGV[4]: sid de la sesión ('' = cualquiera); ARGV[6]: sid de la pista;
+          -- ARGV[7]: '1' = fuerza (reconciliación: LiveKit es la verdad).
+          if existing then
+            local e = cjson.decode(existing)
+            if ARGV[4] == '' or e.s == ARGV[4] then
+              local on = ARGV[3] == '1'
+              local track = ARGV[6]
+              local cur = ''
+              if type(e.t) == 'string' then cur = e.t end
+              local stale = false
+              -- Un unpublished de una pista anterior (llegado tarde) no apaga la pista nueva.
+              if (not on) and ARGV[7] ~= '1' and track ~= '' and cur ~= '' and cur ~= track then stale = true end
+              if not stale then
+                local newT = ''
+                if on then newT = track end
+                if (e.h == true) ~= on or cur ~= newT then
+                  e.h = on
+                  e.t = newT
+                  redis.call('HSET', KEYS[1], field, cjson.encode(e))
+                  changed = 1
+                end
+              end
+            end
+          end
         elseif op == 'clear' then
           if redis.call('DEL', KEYS[1]) > 0 then changed = 1 end
           redis.call('SREM', KEYS[2], ARGV[5])
@@ -89,16 +115,16 @@ public sealed class VoiceState(IConnectionMultiplexer redis, IOptions<RedisOptio
         return {changed, version, redis.call('HGETALL', KEYS[1])}
         """;
 
-    private sealed record Doc(string N, bool M, bool D, long J, string S);
+    private sealed record Doc(string N, bool M, bool D, long J, string S, bool H = false, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? T = null);
 
     private static readonly JsonSerializerOptions DocOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private async Task<VoiceApplyResult> ApplyAsync(
-        string op, Guid channelId, Guid userId, string a3 = "", string a4 = "")
+        string op, Guid channelId, Guid userId, string a3 = "", string a4 = "", string a6 = "", string a7 = "")
     {
         var result = await Db.ScriptEvaluateAsync(Script,
             [RoomKey(channelId), RoomsKey, VersionKey(channelId)],
-            [op, userId.ToString("N"), a3, a4, channelId.ToString("N")]);
+            [op, userId.ToString("N"), a3, a4, channelId.ToString("N"), a6, a7]);
         var parts = (RedisResult[])result!;
         var flat = (RedisResult[])parts[2]!;
         var pairs = Enumerable.Range(0, flat.Length / 2).Select(i => KeyValuePair.Create((string)flat[2 * i]!, (string)flat[2 * i + 1]!));
@@ -115,7 +141,7 @@ public sealed class VoiceState(IConnectionMultiplexer redis, IOptions<RedisOptio
             {
                 var doc = JsonSerializer.Deserialize<Doc>(value, DocOptions);
                 if (doc is null) continue;
-                list.Add((doc.J, new VoiceParticipant(userId, doc.N, doc.M, doc.D)));
+                list.Add((doc.J, new VoiceParticipant(userId, doc.N, doc.M, doc.D, doc.H)));
             }
             catch (JsonException) { /* una entrada ilegible no debe romper el estado del canal */ }
         }
@@ -133,6 +159,17 @@ public sealed class VoiceState(IConnectionMultiplexer redis, IOptions<RedisOptio
     public Task<VoiceApplyResult> SetSelfAsync(Guid channelId, Guid userId, bool mute, bool deaf) =>
         ApplyAsync("set", channelId, userId, mute ? "1" : "0", deaf ? "1" : "0");
 
+    /// <summary>
+    /// Marca que el usuario empieza o deja de transmitir pantalla (webhooks track_published/track_unpublished). Solo si es la
+    /// misma sesión (sid); un unpublished de una pista anterior no apaga la actual.
+    /// </summary>
+    public Task<VoiceApplyResult> SetScreenSharingAsync(Guid channelId, Guid userId, bool sharing, string? sid, string trackSid) =>
+        ApplyAsync("screen", channelId, userId, sharing ? "1" : "0", sid ?? "", trackSid);
+
+    /// <summary>Fija lo que dice LiveKit (reconciliación): sin comparar pistas.</summary>
+    public Task<VoiceApplyResult> ForceScreenSharingAsync(Guid channelId, Guid userId, string sid, string? screenTrackSid) =>
+        ApplyAsync("screen", channelId, userId, screenTrackSid is null ? "0" : "1", sid, screenTrackSid ?? "", "1");
+
     /// <summary>Borra el estado del canal (sala eliminada o terminada).</summary>
     public Task<VoiceApplyResult> ClearAsync(Guid channelId) => ApplyAsync("clear", channelId, Guid.Empty);
 
@@ -140,7 +177,7 @@ public sealed class VoiceState(IConnectionMultiplexer redis, IOptions<RedisOptio
     {
         var db = Db;
         var all = await db.HashGetAllAsync(RoomKey(channelId));
-                var version = (long?)await db.StringGetAsync(VersionKey(channelId)) ?? 0;
+        var version = (long?)await db.StringGetAsync(VersionKey(channelId)) ?? 0;
         return new VoiceApplyResult(false, version, Parse(all.Select(e => KeyValuePair.Create(e.Name.ToString(), e.Value.ToString()))));
     }
 

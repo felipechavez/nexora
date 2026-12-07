@@ -19,6 +19,18 @@ interface VoiceValue {
   retry: () => void;
   toggleMute: () => void;
   toggleDeafen: () => void;
+  /** Empieza o termina de compartir pantalla. */
+  toggleScreenShare: () => void;
+  /** Elige qué transmisión se ve en grande (null = ninguna). */
+  watch: (userId: string | null) => void;
+  /** Pinta una transmisión en un <video>; devuelve la función que lo suelta. */
+  attachVideo: (userId: string, element: HTMLVideoElement) => () => void;
+  /** Vista de transmisiones abierta (solo con la llamada activa). Si no, el área principal es el chat. */
+  stageOpen: boolean;
+  openStage: () => void;
+  closeStage: () => void;
+  /** Botón «Ver» del listado: entra al canal si hace falta, abre la vista de transmisiones y elige esa transmisión. */
+  watchFrom: (target: VoiceTarget, userId: string) => void;
   startAudio: () => void;
   setDevice: (kind: DeviceKind, deviceId: string) => void;
   /** Actualiza el nombre mostrado del canal o servidor de la llamada si se renombran. */
@@ -39,6 +51,9 @@ export function VoiceProvider({ servers, loaded, children }: { servers: Server[]
   const [controller] = useState(() => new VoiceController());
   const session = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const [states, setStates] = useState<VoiceStates>(emptyVoiceStates);
+  const [stageRequested, setStageRequested] = useState(false);
+  // Aunque se pidiera, la vista solo existe mientras haya una llamada activa.
+  const stageOpen = stageRequested && !!session && session.status !== "disconnected";
   // Servidores con una carga en vuelo; `true` = llegó otra petición mientras tanto y hay que repetirla al terminar.
   const inFlight = useRef(new Map<string, boolean>());
 
@@ -88,16 +103,37 @@ export function VoiceProvider({ servers, loaded, children }: { servers: Server[]
       states,
       session,
       loadServer,
-      join: (target) => void controller.join(target),
-      leave: () => controller.leave(),
-      retry: () => controller.retry(),
+      join: (target) => {
+        setStageRequested(false);
+        void controller.join(target);
+      },
+      leave: () => {
+        setStageRequested(false);
+        controller.leave();
+      },
+      retry: () => {
+        setStageRequested(false);
+        controller.retry();
+      },
       toggleMute: () => controller.toggleMute(),
       toggleDeafen: () => controller.toggleDeafen(),
+      toggleScreenShare: () => void controller.toggleScreenShare(),
+      watch: (userId) => controller.watch(userId),
+      attachVideo: controller.attachVideo,
+      stageOpen,
+      openStage: () => setStageRequested(true),
+      closeStage: () => setStageRequested(false),
+      watchFrom: (target, userId) => {
+        setStageRequested(true);
+        const current = controller.getSnapshot();
+        if (current && current.channelId === target.channelId && current.status !== "disconnected") controller.watch(userId);
+        else void controller.join(target, userId);
+      },
       startAudio: () => void controller.startAudio(),
       setDevice: (kind, deviceId) => void controller.setDevice(kind, deviceId),
       updateNames: (names) => controller.updateNames(names),
     }),
-    [controller, states, session, loadServer],
+    [controller, states, session, loadServer, stageOpen],
   );
 
   return <VoiceContext value={value}>{children}</VoiceContext>;

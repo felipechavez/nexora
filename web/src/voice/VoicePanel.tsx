@@ -1,6 +1,8 @@
+import { useLocation, useNavigate } from "react-router-dom";
 import { Alert } from "../components/Alert";
 import type { VoiceStatus } from "./controller";
 import { supportsOutputSelection } from "./devices";
+import { SCREEN_UNSUPPORTED_TEXT, supportsScreenShare } from "./screen";
 import { useVoice } from "./VoiceContext";
 
 const STATUS_TEXT: Record<VoiceStatus, string> = {
@@ -12,11 +14,15 @@ const STATUS_TEXT: Record<VoiceStatus, string> = {
 
 /** Panel de la llamada: canal y servidor, estado de la conexión, silencio, ensordecido, salida y dispositivos. */
 export function VoicePanel() {
-  const { session, leave, retry, toggleMute, toggleDeafen, startAudio, setDevice } = useVoice();
+  const { session, leave, retry, toggleMute, toggleDeafen, toggleScreenShare, openStage, startAudio, setDevice } = useVoice();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   if (!session) return null;
 
   const active = session.status !== "disconnected";
   const outputSelectable = supportsOutputSelection();
+  const canShare = supportsScreenShare();
+  const streamCount = session.streams.length;
 
   return (
     <section className="voice-panel" aria-label="Conexión de voz">
@@ -27,6 +33,8 @@ export function VoicePanel() {
       </p>
       <Alert message={session.error} />
       {session.notice && <p className="voice-notice" role="status">{session.notice}</p>}
+      {session.screenNotice && <p className="voice-notice" role="status" data-testid="screen-notice">{session.screenNotice}</p>}
+      {active && !canShare && <p className="voice-notice">{SCREEN_UNSUPPORTED_TEXT}</p>}
       {session.audioBlocked && active && (
         <p className="voice-notice">
           El navegador ha bloqueado el audio hasta que interactúes con la página.{" "}
@@ -48,6 +56,31 @@ export function VoicePanel() {
           <button type="button" className="secondary" aria-pressed={session.deafened} disabled={session.status === "connecting"} onClick={toggleDeafen}>
             Ensordecer
           </button>
+          {canShare && (
+            <button
+              type="button"
+              className="secondary"
+              aria-pressed={session.screenSharing}
+              disabled={session.status !== "connected" || session.screenPending}
+              onClick={toggleScreenShare}
+            >
+              {session.screenSharing ? "Dejar de compartir" : "Compartir pantalla"}
+            </button>
+          )}
+          {streamCount > 0 && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                openStage();
+                // Si ya estás en ese servidor, la vista se abre donde estás; si no, se va a él.
+                const base = `/servers/${session.serverId}`;
+                if (pathname !== base && !pathname.startsWith(`${base}/channels/`)) void navigate(base);
+              }}
+            >
+              Ver transmisiones ({streamCount})
+            </button>
+          )}
           <button type="button" className="danger" onClick={leave}>Desconectar</button>
         </div>
       ) : (

@@ -186,4 +186,101 @@ public class VoiceWebhookTests
         var auth = SignatureFor(f.LiveKitKey, f.LiveKitSecret, Encoding.UTF8.GetBytes(body));
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await SendAsync(f, body, auth)).StatusCode);
     }
+
+    private static Task<List<VoiceChannelState>> ListAsync(World w) =>
+        w.Owner.Get($"{w.Base}/voice").ContinueWith(t => t.Result.ReadAsync<List<VoiceChannelState>>()).Unwrap();
+
+    private static Func<System.Text.Json.JsonElement, bool> Sharing(Guid channelId, bool value) => p =>
+        p.GetProperty("channelId").GetGuid() == channelId
+        && p.GetProperty("participants").EnumerateArray().Any(x => x.GetProperty("screenSharing").GetBoolean() == value);
+
+    [Fact]
+    public async Task La_pantalla_compartida_se_marca_con_track_published_y_se_quita_con_unpublished_o_al_salir()
+    {
+        var (f, w, voice) = await SetupAsync();
+        await using var _ = f;
+        await using var owner = await HubProbe.ConnectAsync(f, w.Owner); // fuera de la llamada
+        await PostWebhookAsync(f, Joined(voice.Id, w.Member.UserId));
+        var joined = await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Names(voice.Id, "Miembro"));
+        Assert.False(joined.GetProperty("participants")[0].GetProperty("screenSharing").GetBoolean());
+
+        Assert.Equal(HttpStatusCode.OK, await PostWebhookAsync(f, ScreenPublished(voice.Id, w.Member.UserId)));
+        var on = await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Sharing(voice.Id, true));
+        Assert.True(on.GetProperty("version").GetInt64() > joined.GetProperty("version").GetInt64());
+        Assert.True((await ListAsync(w)).Single().Participants.Single().ScreenSharing);
+
+        Assert.Equal(HttpStatusCode.OK, await PostWebhookAsync(f, ScreenUnpublished(voice.Id, w.Member.UserId)));
+        await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Sharing(voice.Id, false));
+        Assert.False((await ListAsync(w)).Single().Participants.Single().ScreenSharing);
+
+        // Al salir mientras transmite, el valor vuelve a false: al volver a entrar no transmite.
+        await PostWebhookAsync(f, ScreenPublished(voice.Id, w.Member.UserId));
+        await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Sharing(voice.Id, true));
+        await PostWebhookAsync(f, Left(voice.Id, w.Member.UserId));
+        await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Names(voice.Id));
+        await PostWebhookAsync(f, Joined(voice.Id, w.Member.UserId, "PA_2", 3_000));
+        await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Sharing(voice.Id, false));
+        Assert.False((await ListAsync(w)).Single().Participants.Single().ScreenSharing);
+    }
+
+    [Fact]
+    public async Task Las_pistas_que_no_son_de_pantalla_o_de_otra_sesion_y_los_reenvios_no_cambian_nada()
+    {
+        var (f, w, voice) = await SetupAsync();
+        await using var _ = f;
+        await using var owner = await HubProbe.ConnectAsync(f, w.Owner);
+        await PostWebhookAsync(f, Joined(voice.Id, w.Member.UserId));
+        await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Names(voice.Id, "Miembro"));
+        var before = owner.Count(ChatEvents.VoiceStateChanged);
+
+        foreach (var source in new[] { TrackSource.Microphone, TrackSource.Camera, TrackSource.ScreenShareAudio, TrackSource.Unknown })
+            Assert.Equal(HttpStatusCode.OK, await PostWebhookAsync(f, TrackEvent("track_published", voice.Id, w.Member.UserId, source)));
+        // De otra sesión (sid) o de alguien que no está en la sala: nada.
+        Assert.Equal(HttpStatusCode.OK, await PostWebhookAsync(f, ScreenPublished(voice.Id, w.Member.UserId, sid: "PA_otra")));
+        Assert.Equal(HttpStatusCode.OK, await PostWebhookAsync(f, ScreenPublished(voice.Id, w.Admin.UserId)));
+        Assert.Equal(HttpStatusCode.OK, await PostWebhookAsync(f, Event("track_published", voice.Id, w.Member.UserId.ToString()))); // sin pista
+        await Task.Delay(300);
+        Assert.Equal(before, owner.Count(ChatEvents.VoiceStateChanged));
+        Assert.False((await ListAsync(w)).Single().Participants.Single().ScreenSharing);
+
+        // Reenvío del mismo webhook y repetición con otro id: un solo cambio.
+        var published = ScreenPublished(voice.Id, w.Member.UserId);
+        await PostWebhookAsync(f, published);
+        await PostWebhookAsync(f, published);
+        await PostWebhookAsync(f, ScreenPublished(voice.Id, w.Member.UserId));
+        await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Sharing(voice.Id, true));
+        await Task.Delay(300);
+        Assert.Equal(before + 1, owner.Count(ChatEvents.VoiceStateChanged));
+    }
+
+    [Fact]
+    public async Task Un_unpublished_de_una_pista_anterior_no_apaga_la_pista_nueva()
+    {
+        var (f, w, voice) = await SetupAsync();
+        await using var _ = f;
+        await PostWebhookAsync(f, Joined(voice.Id, w.Member.UserId));
+        await PostWebhookAsync(f, ScreenPublished(voice.Id, w.Member.UserId, "TR_a"));
+        await PostWebhookAsync(f, ScreenPublished(voice.Id, w.Member.UserId, "TR_b"));
+        await PostWebhookAsync(f, ScreenUnpublished(voice.Id, w.Member.UserId, "TR_a")); // llega tarde
+        Assert.True((await ListAsync(w)).Single().Participants.Single().ScreenSharing);
+
+        await PostWebhookAsync(f, ScreenUnpublished(voice.Id, w.Member.UserId, "TR_b"));
+        Assert.False((await ListAsync(w)).Single().Participants.Single().ScreenSharing);
+    }
+
+    [Fact]
+    public async Task El_silencio_y_la_pantalla_se_conservan_entre_si()
+    {
+        var (f, w, voice) = await SetupAsync();
+        await using var _ = f;
+        await PostWebhookAsync(f, Joined(voice.Id, w.Member.UserId));
+        await PostWebhookAsync(f, ScreenPublished(voice.Id, w.Member.UserId));
+        await w.Member.Put($"{w.Base}/voice/me", new { selfMute = true, selfDeaf = false });
+
+        var p = (await ListAsync(w)).Single().Participants.Single();
+        Assert.True(p.ScreenSharing);
+        Assert.True(p.SelfMute);
+        await PostWebhookAsync(f, Joined(voice.Id, w.Member.UserId)); // reenvío de la entrada de la misma sesión: no la reinicia
+        Assert.True((await ListAsync(w)).Single().Participants.Single().ScreenSharing);
+    }
 }

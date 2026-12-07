@@ -80,7 +80,8 @@ public static class VoiceEndpoints
                 Room = room,
                 CanSubscribe = true,
                 CanPublish = true,
-                CanPublishSources = ["microphone"],
+                // Sin camera ni data: la cámara no existe en el producto y los datos no se usan.
+                CanPublishSources = ["microphone", "screen_share", "screen_share_audio"],
                 CanPublishData = false,
                 CanUpdateOwnMetadata = false,
             })

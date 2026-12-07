@@ -99,5 +99,34 @@ public class VoiceReconcileTests
         Assert.True(await RunAsync(f) > 0);
         await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Names(voice.Id, "Miembro"));
     }
-}
 
+    [Fact]
+    public async Task La_reconciliacion_corrige_screenSharing_con_las_pistas_reales()
+    {
+        var (f, w, voice, room) = await SetupAsync();
+        await using var _ = f;
+        await using var owner = await HubProbe.ConnectAsync(f, w.Owner);
+        f.FakeRooms!.Add(room, w.Member.UserId, "PA_1", 1_000);
+        f.FakeRooms.Add(room, w.Admin.UserId, "PA_2", 2_000);
+        f.FakeRooms.SetScreenShare(room, w.Member.UserId, "TR_1"); // el track_published se perdió
+        await RunAsync(f);
+        await owner.WaitForAsync(ChatEvents.VoiceStateChanged, p => p.GetProperty("participants").EnumerateArray()
+            .Count(x => x.GetProperty("screenSharing").GetBoolean()) == 1);
+        var state = await (await w.Owner.Get($"{w.Base}/voice")).ReadAsync<List<VoiceChannelState>>();
+        Assert.Equal([w.Member.UserId], state.Single().Participants.Where(p => p.ScreenSharing).Select(p => p.UserId).ToArray());
+        Assert.Equal(0, await RunAsync(f)); // estable
+
+        // El track_unpublished se perdió: ya no hay pista en LiveKit.
+        f.FakeRooms.SetScreenShare(room, w.Member.UserId, null);
+        Assert.True(await RunAsync(f) > 0);
+        state = await (await w.Owner.Get($"{w.Base}/voice")).ReadAsync<List<VoiceChannelState>>();
+        Assert.All(state.Single().Participants, p => Assert.False(p.ScreenSharing));
+
+        // Y un track_published fantasma (sin pista real) se corrige también.
+        await PostWebhookAsync(f, ScreenPublished(voice.Id, w.Admin.UserId, sid: "PA_2"));
+        Assert.Contains((await (await w.Owner.Get($"{w.Base}/voice")).ReadAsync<List<VoiceChannelState>>()).Single().Participants, p => p.ScreenSharing);
+        Assert.True(await RunAsync(f) > 0);
+        state = await (await w.Owner.Get($"{w.Base}/voice")).ReadAsync<List<VoiceChannelState>>();
+        Assert.All(state.Single().Participants, p => Assert.False(p.ScreenSharing));
+    }
+}

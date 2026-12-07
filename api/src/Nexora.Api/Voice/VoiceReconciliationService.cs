@@ -109,6 +109,9 @@ public sealed class VoiceReconciliationService(
                 present.Add(userId);
                 var result = await state.JoinAsync(channelId, userId, displayName, participant.Sid, participant.JoinedAtMs);
                 if (result.Changed) { last = result; fixes++; }
+                // Las pistas reales mandan sobre lo que dijeran los webhooks de pistas (perdidos o desordenados).
+                var screen = await state.ForceScreenSharingAsync(channelId, userId, participant.Sid, participant.ScreenTrackSid);
+                if (screen.Changed) { last = screen; fixes++; }
             }
             else
             {

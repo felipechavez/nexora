@@ -5,7 +5,8 @@ using Nexora.Api.Common;
 namespace Nexora.Api.Voice;
 
 /// <summary>Participante de una sala, tal y como lo informa LiveKit.</summary>
-public sealed record LiveKitParticipant(string Identity, string Sid, long JoinedAtMs);
+/// <summary><c>ScreenTrackSid</c>: sid de su pista de vídeo de pantalla compartida publicada (null si no transmite).</summary>
+public sealed record LiveKitParticipant(string Identity, string Sid, long JoinedAtMs, string? ScreenTrackSid = null);
 
 /// <summary>
 /// Operaciones sobre las salas de LiveKit (RoomService). Es una interfaz para poder sustituirla en las pruebas.
@@ -57,7 +58,8 @@ public sealed class LiveKitRooms : ILiveKitRooms
         {
             var response = await _client.ListParticipants(new ListParticipantsRequest { Room = room }).WaitAsync(ct);
             return [.. response.Participants.Select(p =>
-                new LiveKitParticipant(p.Identity, p.Sid, p.JoinedAtMs > 0 ? p.JoinedAtMs : p.JoinedAt * 1000))];
+                new LiveKitParticipant(p.Identity, p.Sid, p.JoinedAtMs > 0 ? p.JoinedAtMs : p.JoinedAt * 1000,
+                    p.Tracks.FirstOrDefault(t => t.Source == TrackSource.ScreenShare)?.Sid))];
         }
         catch (Exception ex) when (IsNotFound(ex))
         {

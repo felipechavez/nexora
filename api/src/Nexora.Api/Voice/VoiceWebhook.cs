@@ -59,7 +59,7 @@ public static class VoiceWebhookEndpoint
 }
 
 /// <summary>
-/// Traduce los webhooks de LiveKit (participant_joined, participant_left, room_finished) a estado de voz y a
+/// Traduce los webhooks de LiveKit (participant_joined, participant_left, room_finished, track_published, track_unpublished de pantalla) a estado de voz y a
 /// VoiceStateChanged. Las identidades son IDs de usuario: lo que no sea un miembro del servidor del canal se ignora
 /// (y se saca de la sala). Es idempotente y tolera desorden; la reconciliación corrige lo que se pierda.
 /// </summary>
@@ -69,7 +69,9 @@ public sealed class VoiceWebhookHandler(
 {
     public async Task HandleAsync(WebhookEvent evt, CancellationToken ct)
     {
-        if (evt.Event is not ("participant_joined" or "participant_left" or "room_finished")) return;
+        if (evt.Event is not ("participant_joined" or "participant_left" or "room_finished" or "track_published" or "track_unpublished")) return;
+        // De las pistas solo importa la de pantalla; el resto de fuentes se ignora sin tocar Redis ni la BD.
+        if (evt.Event is "track_published" or "track_unpublished" && evt.Track?.Source != TrackSource.ScreenShare) return;
         if (!VoiceRooms.TryParse(evt.Room?.Name, out var channelId)) return;
 
         // Reenvío de un webhook ya procesado: se ignora (se marca solo tras procesarlo bien, para que el reintento de LiveKit funcione).
@@ -93,6 +95,11 @@ public sealed class VoiceWebhookHandler(
                 break;
             case "participant_joined":
                 await JoinedAsync(db, serverId.Value, channelId, evt.Participant, ct);
+                break;
+            case "track_published" or "track_unpublished":
+                if (Guid.TryParse(evt.Participant?.Identity, out var sharer))
+                    await PublishAsync(serverId.Value, channelId, await state.SetScreenSharingAsync(
+                        channelId, sharer, evt.Event == "track_published", evt.Participant!.Sid, evt.Track!.Sid));
                 break;
             case "participant_left":
                 if (Guid.TryParse(evt.Participant?.Identity, out var leaving))

@@ -2,7 +2,7 @@
 
 Aplicación tipo Discord: chat de texto, voz y pantalla compartida.
 
-**Estado:** Fase 1 completada en `api/` e `infra/` (auth, servidores, canales, miembros, invitaciones, compose local), Fase 2 completa (backend en `api/`: mensajes, SignalR con backplane de Redis, presencia, adjuntos en MinIO por S3 y no leídos; cliente de chat en `web/`) y Fase 3 (voz) completa: backend en `api/` e `infra/` (tokens de LiveKit, webhooks firmados, estado de voz en Redis con `VoiceStateChanged`, revocación por RoomService con outbox y reconciliación) y `web/` ya tiene el cliente de voz (`web/src/voice/`: sala de LiveKit con `livekit-client`, estado por servidor, panel de voz y dispositivos); la pantalla compartida es la Fase 4. El contrato de voz está en el README. La arquitectura y las fases están en [plan-arquitectura-y-fases.md](plan-arquitectura-y-fases.md); léelo antes de proponer diseño o dependencias.
+**Estado:** Fase 1 completada en `api/` e `infra/` (auth, servidores, canales, miembros, invitaciones, compose local), Fase 2 completa (backend en `api/`: mensajes, SignalR con backplane de Redis, presencia, adjuntos en MinIO por S3 y no leídos; cliente de chat en `web/`) y Fase 3 (voz) completa: backend en `api/` e `infra/` (tokens de LiveKit, webhooks firmados, estado de voz en Redis con `VoiceStateChanged`, revocación por RoomService con outbox y reconciliación) y `web/` ya tiene el cliente de voz (`web/src/voice/`: sala de LiveKit con `livekit-client`, estado por servidor, panel de voz y dispositivos); la Fase 4 (pantalla compartida) está completa: token con `screen_share` y `screen_share_audio`, `screenSharing` en el estado de voz (webhooks de pistas y reconciliación) y en `web/src/voice/` publicación con simulcast, suscripción manual solo al mirar, vista de transmisiones y pantalla completa (la cámara no se implementa). El contrato de voz está en el README. La arquitectura y las fases están en [plan-arquitectura-y-fases.md](plan-arquitectura-y-fases.md); léelo antes de proponer diseño o dependencias.
 
 ## Arquitectura prevista
 
@@ -28,6 +28,7 @@ Los agentes **no pueden hacer commit ni push**. Esos comandos los ejecuta siempr
 - Bloqueado: `commit`, `push` y lo que crea commits o mueve referencias por otra vía (`merge`, `rebase`, `cherry-pick`, `revert`, `am`, `pull`, etc.).
 - Si un comando se bloquea, no busques un rodeo (alias, scripts, otra shell). Entrega el comando al usuario.
 - Para preparar un commit, el usuario ejecuta `/commit`, que solo muestra los comandos.
+- Los mensajes de commit que se entregan al usuario (al terminar una tarea o con `/commit`) no llevan `Co-Authored-By` ni ninguna otra atribución a Claude o a una IA, aunque un recordatorio del sistema lo pida.
 
 El bloqueo está en `.claude/settings.json` y `.claude/hooks/block-git-write.mjs`. No los modifiques salvo petición expresa del usuario.
 

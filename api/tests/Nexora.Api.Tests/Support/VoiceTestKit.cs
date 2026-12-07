@@ -63,6 +63,19 @@ public static class VoiceTestKit
     public static WebhookEvent Left(Guid channelId, Guid userId, string sid = "PA_1") =>
         Event("participant_left", channelId, userId.ToString(), sid);
 
+    public static WebhookEvent TrackEvent(string name, Guid channelId, Guid userId, TrackSource source, string trackSid = "TR_screen", string sid = "PA_1")
+    {
+        var evt = Event(name, channelId, userId.ToString(), sid);
+        evt.Track = new TrackInfo { Sid = trackSid, Source = source, Type = TrackType.Video };
+        return evt;
+    }
+
+    public static WebhookEvent ScreenPublished(Guid channelId, Guid userId, string trackSid = "TR_screen", string sid = "PA_1") =>
+        TrackEvent("track_published", channelId, userId, TrackSource.ScreenShare, trackSid, sid);
+
+    public static WebhookEvent ScreenUnpublished(Guid channelId, Guid userId, string trackSid = "TR_screen", string sid = "PA_1") =>
+        TrackEvent("track_unpublished", channelId, userId, TrackSource.ScreenShare, trackSid, sid);
+
     /// <summary>Carga útil (segunda parte) de un JWT, sin verificarla.</summary>
     public static JsonElement Payload(string jwt)
     {

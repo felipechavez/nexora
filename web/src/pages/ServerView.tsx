@@ -13,6 +13,7 @@ import { useRealtime, useRealtimeEvent } from "../realtime/RealtimeContext";
 import { useAuth } from "../auth/AuthContext";
 import { useVoice } from "../voice/VoiceContext";
 import { VoiceParticipants } from "../voice/VoiceParticipants";
+import { StreamStage } from "../voice/StreamStage";
 import { participantsOf } from "../voice/state";
 import { ROLE_LABEL } from "./labels";
 import { useServers } from "./ServersContext";
@@ -22,8 +23,9 @@ type Dialog =
   | { kind: "rename"; channel: Channel }
   | { kind: "delete"; channel: Channel };
 
-function ChannelRow({ channel, selected, joined, unread, mentions, canManage, onJoin, onRename, onDelete }: {
+function ChannelRow({ channel, serverName, selected, joined, unread, mentions, canManage, onJoin, onRename, onDelete }: {
   channel: Channel;
+  serverName: string;
   selected: boolean;
   /** Estás conectado (o conectándote) a este canal de voz. */
   joined: boolean;
@@ -39,7 +41,7 @@ function ChannelRow({ channel, selected, joined, unread, mentions, canManage, on
   return (
     <li className="channel-row">
       {voice ? (
-        <VoiceChannelButton channel={channel} joined={joined} onJoin={onJoin} prefix={prefix} />
+        <VoiceChannelButton channel={channel} serverName={serverName} joined={joined} onJoin={onJoin} prefix={prefix} />
       ) : (
         <Link
           className={`channel${selected ? " active" : ""}${unread > 0 ? " unread" : ""}`}
@@ -62,16 +64,18 @@ function ChannelRow({ channel, selected, joined, unread, mentions, canManage, on
 }
 
 /** Canal de voz: un clic entra; debajo, quién está dentro (también si tú no lo estás). */
-function VoiceChannelButton({ channel, joined, onJoin, prefix }: { channel: Channel; joined: boolean; onJoin: () => void; prefix: string }) {
+function VoiceChannelButton({ channel, serverName, joined, onJoin, prefix }: { channel: Channel; serverName: string; joined: boolean; onJoin: () => void; prefix: string }) {
   const { user } = useAuth();
-  const { states, session } = useVoice();
+  const { states, session, watchFrom } = useVoice();
   const speaking = useMemo(() => new Set(session?.channelId === channel.id ? session.speaking : []), [session, channel.id]);
   return (
     <div className="voice-channel">
       <button type="button" className={`channel voice${joined ? " active" : ""}`} aria-current={joined ? "true" : undefined} onClick={onJoin}>
         <span className="channel-prefix" aria-hidden="true">{prefix}</span> <span className="visually-hidden">Canal de voz </span>{channel.name}
       </button>
-      <VoiceParticipants channelName={channel.name} participants={participantsOf(states, channel.id)} speaking={speaking} currentUserId={user?.id} />
+      <VoiceParticipants channelName={channel.name} participants={participantsOf(states, channel.id)} speaking={speaking} currentUserId={user?.id}
+        onWatch={(userId) => watchFrom({ serverId: channel.serverId, serverName, channelId: channel.id, channelName: channel.name }, userId)}
+      />
     </div>
   );
 }
@@ -161,6 +165,9 @@ export function ServerView() {
   const text = all.filter((c) => c.type === "Text");
   const voice = all.filter((c) => c.type === "Voice");
   const current = text.find((c) => c.id === channelId) ?? text[0];
+  // Con la llamada de este servidor activa, el área principal alterna entre el chat y las transmisiones.
+  const inCall = voiceChat.session?.serverId === serverId && voiceChat.session.status !== "disconnected";
+  const showStage = inCall && voiceChat.stageOpen;
 
   return (
     <div className="server-view">
@@ -188,6 +195,7 @@ export function ServerView() {
                   <ChannelRow
                     key={channel.id}
                     channel={channel}
+                    serverName={server.name}
                     selected={type === "Text" && channel.id === current?.id}
                     joined={voiceChat.session?.channelId === channel.id && voiceChat.session.status !== "disconnected"}
                     unread={unread[serverId]?.[channel.id]?.unread ?? 0}
@@ -211,9 +219,19 @@ export function ServerView() {
 
       <main className="content">
         <header className="content-header">
-          <h2>{current ? `# ${current.name}` : "Sin canales de texto"}</h2>
+          <h2>{showStage ? "Transmisiones" : current ? `# ${current.name}` : "Sin canales de texto"}</h2>
+          {inCall && (
+            <div className="view-switch" role="group" aria-label="Vista principal">
+              <button type="button" className="secondary" aria-pressed={!showStage} onClick={voiceChat.closeStage}>Chat</button>
+              <button type="button" className="secondary" aria-pressed={showStage} onClick={voiceChat.openStage}>
+                Transmisiones{voiceChat.session && voiceChat.session.streams.length > 0 ? ` (${voiceChat.session.streams.length})` : ""}
+              </button>
+            </div>
+          )}
         </header>
-        {current && !members.loading ? (
+        {showStage ? (
+          <StreamStage />
+        ) : current && !members.loading ? (
           <ChatChannel
             key={current.id}
             serverId={serverId}

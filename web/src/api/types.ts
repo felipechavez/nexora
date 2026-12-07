@@ -100,6 +100,8 @@ export interface VoiceParticipant {
   displayName: string;
   selfMute: boolean;
   selfDeaf: boolean;
+  /** Transmite pantalla en la sala (para marcarlo en el listado de canales). */
+  screenSharing: boolean;
 }
 
 /** Estado de un canal de voz (GET /voice y evento VoiceStateChanged). `version` solo crece. */

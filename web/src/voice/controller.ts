@@ -1,9 +1,13 @@
 import { LogLevel, Room, RoomEvent, Track, setLogLevel } from "livekit-client";
-import type { Participant, RemoteParticipant, RemoteTrack, RemoteTrackPublication } from "livekit-client";
+import type { LocalTrackPublication, Participant, RemoteParticipant, RemoteTrack, RemoteTrackPublication } from "livekit-client";
 import { voiceApi } from "../api/client";
 import { ApiError } from "../api/errors";
 import { loadDevice, saveDevice, supportsOutputSelection, type DeviceKind } from "./devices";
 import { CONNECT_FAILED_TEXT, disconnectText, joinErrorText, micErrorText } from "./messages";
+import {
+  SCREEN_CAPTURE, SCREEN_FAILED_TEXT, SCREEN_NO_AUDIO_TEXT, SCREEN_PUBLISH, isScreenShareCancel, wantsSubscription,
+  type ScreenStream,
+} from "./screen";
 
 export interface VoiceTarget {
   serverId: string;
@@ -39,7 +43,19 @@ export interface VoiceSession extends VoiceTarget {
   outputs: readonly DeviceOption[];
   inputId: string;
   outputId: string;
+  /** Transmisiones de pantalla de la sala (la propia incluida). */
+  streams: readonly ScreenStream[];
+  /** userId de la transmisión que se está viendo (solo esa tiene el vídeo suscrito; la propia es una vista previa local). */
+  watching: string | null;
+  /** Estás compartiendo pantalla. */
+  screenSharing: boolean;
+  /** Se está abriendo el diálogo del navegador o publicando. */
+  screenPending: boolean;
+  /** Aviso discreto de la pantalla compartida (sin audio, fallo al iniciar). */
+  screenNotice: string | null;
 }
+
+const NO_SCREEN = { streams: [], watching: null, screenSharing: false, screenPending: false, screenNotice: null } as const;
 
 interface VoiceApi {
   token: typeof voiceApi.token;
@@ -64,6 +80,12 @@ export class VoiceController {
   private deaf = false;
   private container: HTMLElement | null = null;
   private readonly audio = new Map<string, HTMLMediaElement>();
+  /** Vídeo de pantalla recibido, por identidad de quien transmite (solo existe mientras se mira). */
+  private readonly videoTracks = new Map<string, RemoteTrack>();
+  /** Elementos <video> de la interfaz donde pintar cada transmisión. */
+  private readonly sinks = new Map<string, HTMLVideoElement>();
+  private pendingWatch: string | null = null;
+  private screenBusy = false;
   private readonly listeners = new Set<() => void>();
   private queue: Promise<void> = Promise.resolve();
   private desired: { selfMute: boolean; selfDeaf: boolean } | null = null;
@@ -71,7 +93,7 @@ export class VoiceController {
 
   constructor(
     private readonly api: VoiceApi = voiceApi,
-    private readonly createRoom: () => Room = () => new Room(),
+    private readonly createRoom: () => Room = () => new Room({ adaptiveStream: true, dynacast: true }),
   ) {}
 
   subscribe = (listener: () => void): (() => void) => {
@@ -98,7 +120,8 @@ export class VoiceController {
     this.container = null;
   }
 
-  async join(target: VoiceTarget): Promise<void> {
+  /** `watch`: transmisión (userId) que se abre en cuanto la sala la publique, para el botón «Ver» de quien aún no está dentro. */
+  async join(target: VoiceTarget, watch?: string): Promise<void> {
     const current = this.session;
     if (current && current.channelId === target.channelId && current.status !== "disconnected") return;
     const generation = this.reset();
@@ -107,9 +130,11 @@ export class VoiceController {
     const muted = current?.muted ?? false;
     const deafened = current?.deafened ?? false;
     this.deaf = deafened;
+    this.pendingWatch = watch ?? null;
     this.set({
       ...target, status: "connecting", muted, deafened, listenOnly: false, audioBlocked: false,
       notice: null, error: null, canRetry: true, speaking: [], inputs: [], outputs: [], inputId: "", outputId: "",
+      ...NO_SCREEN,
     });
     await closing;
     if (generation !== this.generation) return;
@@ -127,7 +152,8 @@ export class VoiceController {
     this.room = room;
     this.wire(room);
     try {
-      await room.connect(grant.url, grant.token);
+      // Suscripción manual: el micrófono se pide al aparecer y la pantalla solo cuando alguien la mira (ver syncSubscriptions).
+      await room.connect(grant.url, grant.token, { autoSubscribe: false });
     } catch {
       if (generation === this.generation && this.room === room) {
         this.room = null;
@@ -145,6 +171,8 @@ export class VoiceController {
     }
 
     this.patch({ status: "connected", audioBlocked: !room.canPlaybackAudio });
+    this.syncSubscriptions(room);
+    this.syncStreams(room);
     if (muted || deafened) this.pushSignal();
     else await this.enableMicrophone(room, generation);
     await this.applySavedDevices(room, generation);
@@ -164,7 +192,7 @@ export class VoiceController {
     if (!session || (session.status === "disconnected" && !session.canRetry)) return;
     this.reset();
     void this.closeRoom();
-    this.patch({ status: "disconnected", error: reason, notice: null, canRetry: false, speaking: [], audioBlocked: false });
+    this.patch({ status: "disconnected", error: reason, notice: null, canRetry: false, speaking: [], audioBlocked: false, ...NO_SCREEN });
   }
 
   /** Mantiene al día los nombres mostrados si el canal o el servidor se renombran durante la llamada. */
@@ -200,6 +228,65 @@ export class VoiceController {
       await this.applyLocal(s.muted, !s.deafened);
     });
   }
+
+  /** Empieza o termina de compartir pantalla. No usa la cola del micrófono: el diálogo del navegador puede tardar. */
+  async toggleScreenShare(): Promise<void> {
+    const room = this.room;
+    const session = this.session;
+    if (!room || !session || session.status !== "connected" || this.screenBusy) return;
+    const generation = this.generation;
+    this.screenBusy = true;
+    try {
+      if (session.screenSharing) {
+        await this.stopLocalScreen(room);
+        if (this.room === room) this.syncStreams(room);
+        return;
+      }
+      this.patch({ screenPending: true, screenNotice: null });
+      await room.localParticipant.setScreenShareEnabled(true, SCREEN_CAPTURE, SCREEN_PUBLISH);
+      if (generation !== this.generation || this.room !== room) {
+        // Mientras se elegía la pantalla el usuario salió de la sala: la captura no debe seguir encendida.
+        await this.stopLocalScreen(room);
+        return;
+      }
+      this.syncStreams(room);
+      const noAudio = !room.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio);
+      if (noAudio) this.patch({ screenNotice: SCREEN_NO_AUDIO_TEXT });
+    } catch (error) {
+      await this.stopLocalScreen(room);
+      if (generation !== this.generation || this.room !== room) return;
+      this.syncStreams(room);
+      // Cerrar el diálogo del navegador no es un error; lo demás, un aviso discreto.
+      if (!isScreenShareCancel(error)) this.patch({ screenNotice: SCREEN_FAILED_TEXT });
+    } finally {
+      this.screenBusy = false;
+      if (this.room === room) this.patch({ screenPending: false });
+    }
+  }
+
+  /** Mira una transmisión (o ninguna, con null). Solo la que se mira tiene el vídeo suscrito. */
+  watch(userId: string | null): void {
+    const room = this.room;
+    const session = this.session;
+    if (!room || !session || session.status === "disconnected") return;
+    if (userId !== null && !session.streams.some((s) => s.userId === userId)) return;
+    this.pendingWatch = null;
+    if (session.watching === userId) return;
+    this.patch({ watching: userId });
+    this.syncSubscriptions(room);
+    this.syncStreams(room);
+  }
+
+  /** La interfaz pinta la transmisión en este <video>. Devuelve la función que lo suelta. */
+  attachVideo = (userId: string, element: HTMLVideoElement): (() => void) => {
+    this.sinks.set(userId, element);
+    this.bindVideo(userId, element);
+    return () => {
+      if (this.sinks.get(userId) === element) this.sinks.delete(userId);
+      this.videoFor(userId)?.detach(element);
+      element.srcObject = null;
+    };
+  };
 
   async startAudio(): Promise<void> {
     const room = this.room;
@@ -243,7 +330,7 @@ export class VoiceController {
   }
 
   private fail(error: string, canRetry = true): void {
-    this.patch({ status: "disconnected", error, notice: null, canRetry, speaking: [], audioBlocked: false });
+    this.patch({ status: "disconnected", error, notice: null, canRetry, speaking: [], audioBlocked: false, ...NO_SCREEN });
   }
 
   private enqueue(task: () => Promise<void>): void {
@@ -255,7 +342,11 @@ export class VoiceController {
     this.room = null;
     this.audio.clear();
     this.container?.replaceChildren();
+    for (const element of this.sinks.values()) element.srcObject = null;
+    this.videoTracks.clear();
     if (!room) return;
+    // La captura de pantalla se corta de forma explícita (que se apague el indicador del navegador) antes de cerrar la sala.
+    this.stopLocalTracks(room);
     room.removeAllListeners();
     await room.disconnect().catch(() => undefined);
   }
@@ -288,16 +379,58 @@ export class VoiceController {
         this.fail(disconnectText(reason));
       })
       .on(RoomEvent.TrackSubscribed, (track: RemoteTrack, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
-        if (!live() || track.kind !== Track.Kind.Audio) return;
+        if (!live()) return;
+        if (track.kind === Track.Kind.Video) {
+          if (publication.source !== Track.Source.ScreenShare) return;
+          this.videoTracks.set(participant.identity, track);
+          const sink = this.sinks.get(participant.identity);
+          if (sink) track.attach(sink);
+          this.syncStreams(room);
+          return;
+        }
+        // Micrófonos y audio de pantalla: se reproducen en elementos ocultos (ensordecer los silencia todos).
         const element = track.attach();
         element.muted = this.deaf;
         element.dataset.participantId = participant.identity;
         this.ensureContainer().appendChild(element);
         this.audio.set(track.sid ?? publication.trackSid, element);
       })
-      .on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, publication: RemoteTrackPublication) => {
+      .on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
+        if (track.kind === Track.Kind.Video) {
+          track.detach();
+          if (this.videoTracks.get(participant.identity) === track) this.videoTracks.delete(participant.identity);
+          if (live()) this.syncStreams(room);
+          return;
+        }
         for (const element of track.detach()) element.remove();
         this.audio.delete(track.sid ?? publication.trackSid);
+      })
+      .on(RoomEvent.TrackPublished, () => {
+        if (!live()) return;
+        this.syncSubscriptions(room);
+        this.syncStreams(room);
+      })
+      .on(RoomEvent.TrackUnpublished, () => {
+        if (live()) this.syncStreams(room);
+      })
+      .on(RoomEvent.ParticipantConnected, () => {
+        if (!live()) return;
+        this.syncSubscriptions(room);
+        this.syncStreams(room);
+      })
+      .on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
+        if (!live()) return;
+        this.videoTracks.delete(participant.identity);
+        this.syncStreams(room);
+      })
+      .on(RoomEvent.LocalTrackPublished, () => {
+        if (live()) this.syncStreams(room);
+      })
+      .on(RoomEvent.LocalTrackUnpublished, (publication: LocalTrackPublication) => {
+        if (!live()) return;
+        // Dejar de compartir desde la barra del navegador: el SDK despublica el vídeo; se termina también el audio.
+        if (publication.source === Track.Source.ScreenShare) void this.stopLocalScreen(room).then(() => this.syncIfLive(room));
+        else if (publication.source === Track.Source.ScreenShareAudio) this.syncStreams(room);
       })
       .on(RoomEvent.AudioPlaybackStatusChanged, () => {
         if (live()) this.patch({ audioBlocked: !room.canPlaybackAudio });
@@ -311,6 +444,97 @@ export class VoiceController {
       .on(RoomEvent.MediaDevicesError, (error: Error) => {
         if (live()) this.patch({ notice: micErrorText(error) });
       });
+  }
+
+  private syncIfLive(room: Room): void {
+    if (this.room === room) this.syncStreams(room);
+  }
+
+  /** Pide a LiveKit solo las pistas que tocan: micrófonos siempre; la pantalla (y su audio) de quien se mira. */
+  private syncSubscriptions(room: Room): void {
+    const watching = this.session?.watching ?? null;
+    for (const participant of room.remoteParticipants.values()) {
+      for (const publication of participant.trackPublications.values()) {
+        const want = wantsSubscription(publication.source, participant.identity === watching);
+        if (publication.isDesired === want) continue;
+        publication.setSubscribed(want);
+        if (!want) this.dropTrack(participant.identity, publication);
+      }
+    }
+  }
+
+  /** Al dejar de pedir una pista se suelta ya, sin esperar a que el servidor lo confirme (el audio de pantalla deja de sonar). */
+  private dropTrack(identity: string, publication: RemoteTrackPublication): void {
+    const track = publication.track;
+    if (publication.kind === Track.Kind.Video) {
+      this.videoTracks.delete(identity);
+      track?.detach();
+      return;
+    }
+    const key = track?.sid ?? publication.trackSid;
+    const element = this.audio.get(key);
+    if (track && element) track.detach(element);
+    element?.remove();
+    this.audio.delete(key);
+  }
+
+  /** Recalcula las transmisiones de la sala a partir de las pistas publicadas. */
+  private syncStreams(room: Room): void {
+    const session = this.session;
+    if (!session) return;
+    const streams: ScreenStream[] = [];
+    const me = room.localParticipant;
+    if (me.getTrackPublication(Track.Source.ScreenShare)) {
+      streams.push({
+        userId: me.identity, name: me.name || me.identity, local: true, live: true,
+        audio: !!me.getTrackPublication(Track.Source.ScreenShareAudio),
+      });
+    }
+    for (const p of room.remoteParticipants.values()) {
+      const pub = p.getTrackPublication(Track.Source.ScreenShare);
+      if (!pub) continue;
+      streams.push({
+        userId: p.identity, name: p.name || p.identity, local: false, live: !!pub.track,
+        audio: !!p.getTrackPublication(Track.Source.ScreenShareAudio),
+      });
+    }
+    let watching = session.watching;
+    // «Ver» pedido antes de entrar: se abre cuando la transmisión aparece.
+    if (this.pendingWatch && streams.some((s) => s.userId === this.pendingWatch)) {
+      watching = this.pendingWatch;
+      this.pendingWatch = null;
+    }
+    // La transmisión que se miraba terminó: se deja de mirar (y se suelta el vídeo).
+    if (watching && !streams.some((s) => s.userId === watching)) watching = null;
+    const changedWatch = watching !== session.watching;
+    this.patch({ streams, watching, screenSharing: streams.some((s) => s.local) });
+    if (changedWatch) this.syncSubscriptions(room);
+  }
+
+  private videoFor(userId: string): { attach: (el: HTMLVideoElement) => unknown; detach: (el?: HTMLVideoElement) => unknown } | undefined {
+    const room = this.room;
+    if (room && userId === room.localParticipant.identity) return room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track;
+    return this.videoTracks.get(userId);
+  }
+
+  private bindVideo(userId: string, element: HTMLVideoElement): void {
+    this.videoFor(userId)?.attach(element);
+  }
+
+  /** Corta la captura propia: vídeo y audio de pantalla. Idempotente. */
+  private async stopLocalScreen(room: Room): Promise<void> {
+    this.stopLocalTracks(room);
+    try {
+      await room.localParticipant.setScreenShareEnabled(false);
+    } catch {
+      // La sala ya se cerró: la captura está parada igualmente.
+    }
+  }
+
+  private stopLocalTracks(room: Room): void {
+    for (const source of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
+      room.localParticipant.getTrackPublication(source)?.track?.mediaStreamTrack.stop();
+    }
   }
 
   private setRemoteMuted(deafened: boolean): void {

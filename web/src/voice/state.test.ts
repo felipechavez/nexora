@@ -5,7 +5,7 @@ import {
 } from "./state";
 
 const p = (userId: string, extra: Partial<VoiceParticipant> = {}): VoiceParticipant => ({
-  userId, displayName: `Usuario ${userId}`, selfMute: false, selfDeaf: false, ...extra,
+  userId, displayName: `Usuario ${userId}`, selfMute: false, selfDeaf: false, screenSharing: false, ...extra,
 });
 const state = (version: number, participants: VoiceParticipant[], channelId = "c1"): VoiceChannelState => ({
   serverId: "s1", channelId, version, participants,

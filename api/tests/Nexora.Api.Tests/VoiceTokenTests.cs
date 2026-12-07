@@ -43,7 +43,8 @@ public class VoiceTokenTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.True(video.GetProperty("roomJoin").GetBoolean());
         Assert.True(video.GetProperty("canSubscribe").GetBoolean());
         Assert.True(video.GetProperty("canPublish").GetBoolean());
-        Assert.Equal(new[] { "microphone" }, video.GetProperty("canPublishSources").EnumerateArray().Select(x => x.GetString()!).ToArray());
+        Assert.Equal(new[] { "microphone", "screen_share", "screen_share_audio" }, video.GetProperty("canPublishSources").EnumerateArray().Select(x => x.GetString()!).ToArray());
+        Assert.DoesNotContain("camera", video.GetProperty("canPublishSources").EnumerateArray().Select(x => x.GetString()));
         Assert.False(video.GetProperty("canPublishData").GetBoolean());
         Assert.False(video.GetProperty("canUpdateOwnMetadata").GetBoolean());
         // Ningún permiso de administración.
