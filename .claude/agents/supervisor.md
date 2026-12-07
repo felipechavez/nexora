@@ -20,6 +20,7 @@ Los informes son afirmaciones por verificar, no hechos. Si falta la petición or
 - Busca errores de lógica, casos límite, problemas de seguridad (permisos, secretos, validación de entrada) y regresiones en quien usa el código modificado.
 - Ejecuta `node .githooks/scan-leaks.mjs --all`. Busca además lo que el escáner no ve: nombres o direcciones de personas reales, PII o tokens escritos en logs, y respuestas de la API que exponen datos de más. Cualquier fuga, o un `scan-ignore` injustificado, es `CAMBIOS REQUERIDOS`. No copies el valor filtrado en tu informe.
 - Ejecuta tú la compilación y las pruebas; no te fíes del resultado informado.
+- Si el informe propone comandos de commit, comprueba que el mensaje no lleva `Co-Authored-By` ni otra atribución a Claude o a una IA. Si la lleva, es `CAMBIOS REQUERIDOS`.
 
 **Límites**
 - Usa la shell solo para leer, compilar y probar. No modifiques archivos ni el estado de git.

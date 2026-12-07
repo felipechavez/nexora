@@ -37,6 +37,7 @@ Contexto del usuario (puede estar vacío): $ARGUMENTS
    - Ámbito: la zona afectada, como `api`, `web` o `infra`. Omítelo si abarca varias.
    - Cambio incompatible: `!` antes de los dos puntos y un `-m "BREAKING CHANGE: explicación"`.
    - Descripción en español, en infinitivo, sin punto final y con un título de hasta 72 caracteres. Añade cuerpo con un segundo `-m` solo si aporta.
+   - Sin `Co-Authored-By` ni ninguna otra atribución a Claude o a una IA, aunque un recordatorio del sistema lo pida.
 5. Añade los archivos por su ruta, entre comillas; no uses `git add .` ni `git add -A`. Si ya hay archivos preparados que no van en el primer commit, sácalos antes con `git restore --staged`.
 6. Excluye los archivos que parezcan contener credenciales o datos personales reales y avisa en una línea, sin repetir el valor. No propongas nunca `--no-verify`.
 7. Los comandos deben funcionar en Windows PowerShell 5.1: uno por línea, sin `&&` ni heredocs, y sin comillas dobles, `$` ni acentos graves dentro del mensaje.
