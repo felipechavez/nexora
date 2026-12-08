@@ -3,7 +3,12 @@ import type { LocalTrackPublication, Participant, RemoteParticipant, RemoteTrack
 import { voiceApi } from "../api/client";
 import { ApiError } from "../api/errors";
 import { loadDevice, saveDevice, supportsOutputSelection, type DeviceKind } from "./devices";
-import { CONNECT_FAILED_TEXT, disconnectText, joinErrorText, micErrorText } from "./messages";
+import {
+  E2EE_MODE_CHANGED_TEXT, E2EE_NOT_ENCRYPTED_TEXT, E2EE_PASSWORD_REQUIRED_TEXT, E2EE_SETUP_FAILED_TEXT, E2EE_UNSUPPORTED_TEXT,
+  createE2eeKit, disposeKit, isKeyError, remoteStatus, supportsE2ee, type E2eeKit, type EncryptionStatus,
+} from "./e2ee";
+import { CONNECT_FAILED_TEXT, SCREEN_STOPPED_BY_MOD_TEXT, SERVER_MUTED_TEXT, disconnectText, joinErrorText, micErrorText } from "./messages";
+import { canPublishMic, canPublishScreen } from "./permissions";
 import {
   SCREEN_CAPTURE, SCREEN_FAILED_TEXT, SCREEN_NO_AUDIO_TEXT, SCREEN_PUBLISH, isScreenShareCancel, wantsSubscription,
   type ScreenStream,
@@ -14,6 +19,8 @@ export interface VoiceTarget {
   serverName: string;
   channelId: string;
   channelName: string;
+  /** Canal con cifrado de extremo a extremo: hace falta la contraseña del canal (se pide a la interfaz, nunca va al servidor). */
+  e2ee?: boolean;
 }
 
 export interface DeviceOption {
@@ -51,11 +58,28 @@ export interface VoiceSession extends VoiceTarget {
   screenSharing: boolean;
   /** Se está abriendo el diálogo del navegador o publicando. */
   screenPending: boolean;
-  /** Aviso discreto de la pantalla compartida (sin audio, fallo al iniciar). */
+  /** Aviso discreto de la pantalla compartida (sin audio, fallo al iniciar, cortada por un moderador). */
   screenNotice: string | null;
+  /** Un moderador te ha silenciado en el servidor: LiveKit ya no deja publicar el micrófono. */
+  micBlocked: boolean;
+  /** False si LiveKit ya no deja publicar pantalla (un moderador la cortó): se recupera al volver a entrar. */
+  screenAllowed: boolean;
+  /** El canal usa cifrado de extremo a extremo: no se publica nada sin cifrar. */
+  e2ee: boolean;
+  /** Estado de cifrado por userId (solo con e2ee). Quien aún no publica nada no aparece. */
+  encryption: Readonly<Record<string, EncryptionStatus>>;
+  /** Modo push-to-talk (solo escritorio): el micrófono solo transmite mientras se mantiene el atajo. */
+  pushToTalk: boolean;
+  /** Estás transmitiendo por push-to-talk ahora mismo (atajo pulsado y micrófono abierto). */
+  transmitting: boolean;
 }
 
-const NO_SCREEN = { streams: [], watching: null, screenSharing: false, screenPending: false, screenNotice: null } as const;
+const NO_ENCRYPTION = {} as const;
+const NO_SCREEN = {
+  streams: [], watching: null, screenSharing: false, screenPending: false, screenNotice: null, screenAllowed: true,
+} as const;
+/** Una pista de pantalla que desaparece poco antes de perder el permiso se atribuye al moderador, llegue primero el aviso que llegue. */
+const SCREEN_REVOKE_WINDOW_MS = 5000;
 
 interface VoiceApi {
   token: typeof voiceApi.token;
@@ -90,10 +114,26 @@ export class VoiceController {
   private queue: Promise<void> = Promise.resolve();
   private desired: { selfMute: boolean; selfDeaf: boolean } | null = null;
   private sending = false;
+  private screenEndedAt = 0;
+  /**
+   * Contraseña del canal e2ee de la sesión actual. Solo en memoria de esta pestaña: no se serializa, no está en el
+   * snapshot ni en el estado de React, y se olvida al salir a propósito, al cambiar de canal y al cerrar sesión.
+   * Se conserva mientras la sesión se reconecta o se reintenta.
+   */
+  private password: { channelId: string; value: string } | null = null;
+  private kit: E2eeKit | null = null;
+  /** userId de quienes no se pueden descifrar (contraseña distinta), de la sala actual. */
+  private readonly decryptFailures = new Set<string>();
+  /** Modo push-to-talk activo (lo fijan los ajustes de escritorio) y atajo pulsado ahora mismo. */
+  private pttActive = false;
+  private pttHeld = false;
 
   constructor(
     private readonly api: VoiceApi = voiceApi,
-    private readonly createRoom: () => Room = () => new Room({ adaptiveStream: true, dynacast: true }),
+    private readonly createRoom: (kit?: E2eeKit) => Room = (kit) =>
+      new Room({ adaptiveStream: true, dynacast: true, ...(kit ? { e2ee: kit } : {}) }),
+    private readonly createE2ee: (channelId: string, password: string) => Promise<E2eeKit> = createE2eeKit,
+    private readonly e2eeSupported: () => boolean = supportsE2ee,
   ) {}
 
   subscribe = (listener: () => void): (() => void) => {
@@ -121,23 +161,32 @@ export class VoiceController {
   }
 
   /** `watch`: transmisión (userId) que se abre en cuanto la sala la publique, para el botón «Ver» de quien aún no está dentro. */
-  async join(target: VoiceTarget, watch?: string): Promise<void> {
+  async join(target: VoiceTarget, watch?: string, password?: string): Promise<void> {
     const current = this.session;
-    if (current && current.channelId === target.channelId && current.status !== "disconnected") return;
+    // Una contraseña nueva para el mismo canal es una reentrada (reintroducir la contraseña).
+    if (current && current.channelId === target.channelId && current.status !== "disconnected" && password === undefined) return;
     const generation = this.reset();
     const closing = this.closeRoom();
+    const e2ee = !!target.e2ee;
+    if (!e2ee) this.password = null;
+    else if (password !== undefined) this.password = { channelId: target.channelId, value: password };
+    else if (this.password?.channelId !== target.channelId) this.password = null;
     // Cambiar de canal o volver a entrar conserva el silencio y el ensordecido, como en Discord.
     const muted = current?.muted ?? false;
     const deafened = current?.deafened ?? false;
     this.deaf = deafened;
     this.pendingWatch = watch ?? null;
     this.set({
-      ...target, status: "connecting", muted, deafened, listenOnly: false, audioBlocked: false,
+      ...target, e2ee, encryption: NO_ENCRYPTION, status: "connecting", muted, deafened, listenOnly: false, audioBlocked: false,
       notice: null, error: null, canRetry: true, speaking: [], inputs: [], outputs: [], inputId: "", outputId: "",
-      ...NO_SCREEN,
+      micBlocked: false, pushToTalk: this.pttActive, transmitting: false, ...NO_SCREEN,
     });
     await closing;
     if (generation !== this.generation) return;
+
+    const secret = e2ee && this.password?.channelId === target.channelId ? this.password.value : null;
+    if (e2ee && !this.e2eeSupported()) return this.fail(E2EE_UNSUPPORTED_TEXT, false);
+    if (e2ee && secret === null) return this.fail(E2EE_PASSWORD_REQUIRED_TEXT);
 
     let grant;
     try {
@@ -148,8 +197,31 @@ export class VoiceController {
     }
     if (generation !== this.generation) return;
 
-    const room = this.createRoom();
+    // Defensa en profundidad: el servidor dice en qué modo está el canal AHORA. Si no es el que el cliente creía (la lista
+    // estaba desactualizada o un admin acaba de cambiarlo), no se conecta ni se publica nada: se reintenta con el modo real.
+    if (!!grant.e2ee !== e2ee) {
+      this.password = null;
+      this.patch({ e2ee: !!grant.e2ee });
+      this.fail(E2EE_MODE_CHANGED_TEXT);
+      return;
+    }
+
+    let kit: E2eeKit | null = null;
+    if (e2ee && secret !== null) {
+      try {
+        kit = await this.createE2ee(target.channelId, secret);
+      } catch {
+        if (generation === this.generation) this.fail(E2EE_SETUP_FAILED_TEXT);
+        return;
+      }
+      if (generation !== this.generation) {
+        disposeKit(kit);
+        return;
+      }
+    }
+    const room = this.createRoom(kit ?? undefined);
     this.room = room;
+    this.kit = kit;
     this.wire(room);
     try {
       // Suscripción manual: el micrófono se pide al aparecer y la pantalla solo cuando alguien la mira (ver syncSubscriptions).
@@ -159,6 +231,8 @@ export class VoiceController {
         this.room = null;
         room.removeAllListeners();
         void room.disconnect().catch(() => undefined);
+        disposeKit(kit);
+        this.kit = null;
         this.fail(CONNECT_FAILED_TEXT);
       }
       return;
@@ -167,23 +241,59 @@ export class VoiceController {
       // Mientras conectaba, el usuario eligió otro canal o salió: esta sala sobra.
       room.removeAllListeners();
       void room.disconnect().catch(() => undefined);
+      disposeKit(kit);
       return;
     }
 
+    if (e2ee) {
+      // El cifrado se activa ANTES de publicar nada. Si no queda activo, no se entra: no hay vuelta a medios sin cifrar.
+      try {
+        await room.setE2EEEnabled(true);
+      } catch {
+        // Se comprueba justo debajo.
+      }
+      if (generation !== this.generation) {
+        room.removeAllListeners();
+        void room.disconnect().catch(() => undefined);
+        disposeKit(kit);
+        return;
+      }
+      if (!room.localParticipant.isE2EEEnabled) {
+        this.room = null;
+        room.removeAllListeners();
+        void room.disconnect().catch(() => undefined);
+        disposeKit(kit);
+        this.kit = null;
+        this.fail(E2EE_SETUP_FAILED_TEXT);
+        return;
+      }
+    }
+
     this.patch({ status: "connected", audioBlocked: !room.canPlaybackAudio });
+    this.syncEncryption(room);
     this.syncSubscriptions(room);
     this.syncStreams(room);
+    // Un token con silencio de servidor llega sin permiso de micrófono: ni se intenta publicar.
+    this.syncPermissions(room);
+    if (this.session?.micBlocked) return this.finishJoin(room, generation);
     if (muted || deafened) this.pushSignal();
+    // Con push-to-talk el micrófono no se abre al entrar: se abre al pulsar el atajo (nada sale sin pulsarlo).
+    else if (this.pttActive) this.enqueue(() => this.syncMicrophone());
     else await this.enableMicrophone(room, generation);
+    await this.finishJoin(room, generation);
+  }
+
+  private async finishJoin(room: Room, generation: number): Promise<void> {
     await this.applySavedDevices(room, generation);
     await this.refreshDevices(room, generation);
   }
 
-  /** Salida pedida por el usuario (o por el ciclo de vida de la aplicación): no deja sesión. */
-  leave(): void {
+  /** Salida pedida por el usuario (o por el ciclo de vida de la aplicación): no deja sesión. Se resuelve al cerrar la sala. */
+  leave(): Promise<void> {
     this.reset();
+    this.password = null;
     this.set(null);
-    void this.closeRoom();
+    return this.closeRoom();
   }
 
   /** La sesión termina por algo ajeno al usuario (pierde el servidor o el canal): queda el aviso. */
@@ -191,8 +301,30 @@ export class VoiceController {
     const session = this.session;
     if (!session || (session.status === "disconnected" && !session.canRetry)) return;
     this.reset();
+    this.password = null;
     void this.closeRoom();
-    this.patch({ status: "disconnected", error: reason, notice: null, canRetry: false, speaking: [], audioBlocked: false, ...NO_SCREEN });
+    this.patch({ status: "disconnected", error: reason, notice: null, canRetry: false, speaking: [], audioBlocked: false, encryption: NO_ENCRYPTION, transmitting: false, ...NO_SCREEN });
+  }
+
+  /** ¿Hay una contraseña en memoria para este canal? (Para no volver a pedirla al reintentar en la misma pestaña.) */
+  hasPassword(channelId: string): boolean {
+    return this.password?.channelId === channelId;
+  }
+
+  /**
+   * Un administrador cambió el cifrado del canal de la sesión. El servidor cierra la sala (todos tienen que volver a entrar
+   * con el modo correcto): se cierra ya aquí, sin esperar al evento de LiveKit, y el reintento usa el modo nuevo.
+   */
+  updateChannelMode(channelId: string, e2ee: boolean): void {
+    const session = this.session;
+    if (!session || session.channelId !== channelId || session.e2ee === e2ee) return;
+    this.reset();
+    this.password = null;
+    void this.closeRoom();
+    this.patch({
+      status: "disconnected", e2ee, error: E2EE_MODE_CHANGED_TEXT, notice: null, canRetry: true, speaking: [], audioBlocked: false,
+      encryption: NO_ENCRYPTION, ...NO_SCREEN,
+    });
   }
 
   /** Mantiene al día los nombres mostrados si el canal o el servidor se renombran durante la llamada. */
@@ -207,14 +339,30 @@ export class VoiceController {
   retry(): void {
     const session = this.session;
     if (!session || session.status !== "disconnected" || !session.canRetry) return;
-    const { serverId, serverName, channelId, channelName } = session;
-    void this.join({ serverId, serverName, channelId, channelName });
+    const { serverId, serverName, channelId, channelName, e2ee } = session;
+    void this.join({ serverId, serverName, channelId, channelName, e2ee });
+  }
+
+  /** Activa o desactiva el modo push-to-talk (ajuste de escritorio). Al activarlo se silencia; al desactivarlo vuelve a mandar el silencio normal. */
+  setPushToTalk(enabled: boolean): void {
+    if (this.pttActive === enabled) return;
+    this.pttActive = enabled;
+    this.pttHeld = false;
+    this.patch({ pushToTalk: enabled, transmitting: false });
+    this.enqueue(() => this.syncMicrophone());
+  }
+
+  /** El atajo de push-to-talk se pulsa (true) o se suelta (false). */
+  pushToTalk(pressed: boolean): void {
+    if (!this.pttActive) return;
+    this.pttHeld = pressed;
+    this.enqueue(() => this.syncMicrophone());
   }
 
   toggleMute(): void {
     this.enqueue(async () => {
       const s = this.session;
-      if (!s || s.status === "disconnected" || !this.room) return;
+      if (!s || s.status === "disconnected" || !this.room || s.micBlocked) return;
       // Como en Discord: pulsar silenciar estando ensordecido quita las dos cosas.
       if (s.deafened) await this.applyLocal(false, false);
       else await this.applyLocal(!s.muted, false);
@@ -234,12 +382,18 @@ export class VoiceController {
     const room = this.room;
     const session = this.session;
     if (!room || !session || session.status !== "connected" || this.screenBusy) return;
+    if (!session.screenAllowed && !session.screenSharing) return;
     const generation = this.generation;
     this.screenBusy = true;
     try {
       if (session.screenSharing) {
         await this.stopLocalScreen(room);
         if (this.room === room) this.syncStreams(room);
+        return;
+      }
+      // En un canal e2ee no se captura ni se publica nada si el cifrado no está activo.
+      if (!this.mayPublish(room)) {
+        this.patch({ screenNotice: E2EE_NOT_ENCRYPTED_TEXT });
         return;
       }
       this.patch({ screenPending: true, screenNotice: null });
@@ -326,11 +480,12 @@ export class VoiceController {
   private reset(): number {
     this.desired = null;
     this.deaf = false;
+    this.pttHeld = false;
     return ++this.generation;
   }
 
   private fail(error: string, canRetry = true): void {
-    this.patch({ status: "disconnected", error, notice: null, canRetry, speaking: [], audioBlocked: false, ...NO_SCREEN });
+    this.patch({ status: "disconnected", error, notice: null, canRetry, speaking: [], audioBlocked: false, encryption: NO_ENCRYPTION, transmitting: false, ...NO_SCREEN });
   }
 
   private enqueue(task: () => Promise<void>): void {
@@ -344,11 +499,18 @@ export class VoiceController {
     this.container?.replaceChildren();
     for (const element of this.sinks.values()) element.srcObject = null;
     this.videoTracks.clear();
-    if (!room) return;
+    this.decryptFailures.clear();
+    const kit = this.kit;
+    this.kit = null;
+    if (!room) {
+      disposeKit(kit);
+      return;
+    }
     // La captura de pantalla se corta de forma explícita (que se apague el indicador del navegador) antes de cerrar la sala.
     this.stopLocalTracks(room);
     room.removeAllListeners();
     await room.disconnect().catch(() => undefined);
+    disposeKit(kit);
   }
 
   private ensureContainer(): HTMLElement {
@@ -366,7 +528,10 @@ export class VoiceController {
     const live = () => this.room === room;
     room
       .on(RoomEvent.Reconnecting, () => {
-        if (live()) this.patch({ status: "reconnecting" });
+        if (!live()) return;
+        this.patch({ status: "reconnecting" });
+        // Sin conexión estable no se transmite: se suelta el atajo y el micrófono se silencia.
+        if (this.pttActive && this.pttHeld) this.pushToTalk(false);
       })
       .on(RoomEvent.Reconnected, () => {
         if (live()) this.patch({ status: "connected", audioBlocked: !room.canPlaybackAudio });
@@ -380,6 +545,16 @@ export class VoiceController {
       })
       .on(RoomEvent.TrackSubscribed, (track: RemoteTrack, publication: RemoteTrackPublication, participant: RemoteParticipant) => {
         if (!live()) return;
+        if (this.session?.e2ee && !publication.isEncrypted) {
+          // Segunda barrera: lo que llega sin cifrar en un canal e2ee ni se reproduce ni se pinta.
+          publication.setSubscribed(false);
+          this.syncEncryption(room);
+          return;
+        }
+        // Una suscripción nueva al micrófono vuelve a evaluar si se le puede descifrar (si sigue mal, el error reaparece).
+        if (track.kind === Track.Kind.Audio && publication.source === Track.Source.Microphone && this.decryptFailures.delete(participant.identity)) {
+          this.syncEncryption(room);
+        }
         if (track.kind === Track.Kind.Video) {
           if (publication.source !== Track.Source.ScreenShare) return;
           this.videoTracks.set(participant.identity, track);
@@ -409,6 +584,7 @@ export class VoiceController {
         if (!live()) return;
         this.syncSubscriptions(room);
         this.syncStreams(room);
+        this.syncEncryption(room);
       })
       .on(RoomEvent.TrackUnpublished, () => {
         if (live()) this.syncStreams(room);
@@ -417,19 +593,44 @@ export class VoiceController {
         if (!live()) return;
         this.syncSubscriptions(room);
         this.syncStreams(room);
+        this.syncEncryption(room);
       })
       .on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
         if (!live()) return;
         this.videoTracks.delete(participant.identity);
+        this.decryptFailures.delete(participant.identity);
         this.syncStreams(room);
+        this.syncEncryption(room);
       })
-      .on(RoomEvent.LocalTrackPublished, () => {
-        if (live()) this.syncStreams(room);
+      .on(RoomEvent.LocalTrackPublished, (publication: LocalTrackPublication) => {
+        if (!live()) return;
+        this.syncStreams(room);
+        this.syncEncryption(room);
+        this.enforceEncrypted(room, publication);
+      })
+      .on(RoomEvent.ParticipantEncryptionStatusChanged, () => {
+        if (live()) this.syncEncryption(room);
+      })
+      .on(RoomEvent.EncryptionError, (error: Error, participant?: Participant) => {
+        if (!live() || !this.session?.e2ee) return;
+        // El mensaje del SDK no lleva la contraseña, pero tampoco se escribe en la consola: solo se marca a quién no se descifra.
+        const who = participant?.identity ?? (error as { participantIdentity?: string }).participantIdentity;
+        if (!who || who === room.localParticipant.identity || !isKeyError(error)) return;
+        this.decryptFailures.add(who);
+        this.syncEncryption(room);
+      })
+      .on(RoomEvent.ParticipantPermissionsChanged, (_previous: unknown, participant: Participant) => {
+        if (live() && participant === room.localParticipant) this.syncPermissions(room);
       })
       .on(RoomEvent.LocalTrackUnpublished, (publication: LocalTrackPublication) => {
         if (!live()) return;
         // Dejar de compartir desde la barra del navegador: el SDK despublica el vídeo; se termina también el audio.
-        if (publication.source === Track.Source.ScreenShare) void this.stopLocalScreen(room).then(() => this.syncIfLive(room));
+        if (publication.source === Track.Source.ScreenShare) {
+          this.screenEndedAt = Date.now();
+          // Si ya no hay permiso de pantalla, no fue el usuario: un moderador cortó la transmisión.
+          if (!canPublishScreen(room.localParticipant.permissions)) this.patch({ screenAllowed: false, screenNotice: SCREEN_STOPPED_BY_MOD_TEXT });
+          void this.stopLocalScreen(room).then(() => this.syncIfLive(room));
+        }
         else if (publication.source === Track.Source.ScreenShareAudio) this.syncStreams(room);
       })
       .on(RoomEvent.AudioPlaybackStatusChanged, () => {
@@ -446,6 +647,83 @@ export class VoiceController {
       });
   }
 
+  /** En un canal e2ee solo se publica con el cifrado local activo; en uno normal siempre. */
+  private mayPublish(room: Room): boolean {
+    return !this.session?.e2ee || room.localParticipant.isE2EEEnabled === true;
+  }
+
+  /**
+   * Segunda barrera: si en un canal e2ee una pista propia ya publicada no consta como cifrada, se retira de inmediato
+   * (micrófono y pantalla) y se avisa.
+   */
+  private enforceEncrypted(room: Room, publication: LocalTrackPublication): void {
+    if (!this.session?.e2ee || publication.isEncrypted) return;
+    this.patch({ notice: E2EE_NOT_ENCRYPTED_TEXT, screenNotice: E2EE_NOT_ENCRYPTED_TEXT });
+    void this.stopLocalScreen(room).then(() => this.syncIfLive(room));
+    this.enqueue(async () => {
+      if (this.room !== room) return;
+      try {
+        await room.localParticipant.setMicrophoneEnabled(false);
+      } catch {
+        // Si no se puede cortar, la sala se cierra: nada se queda emitiendo sin cifrar.
+        void this.closeRoom();
+        this.fail(E2EE_NOT_ENCRYPTED_TEXT);
+      }
+    });
+  }
+
+  /** Estado de cifrado de cada participante (solo con e2ee). */
+  private syncEncryption(room: Room): void {
+    const session = this.session;
+    if (!session?.e2ee) return;
+    const next: Record<string, EncryptionStatus> = {
+      [room.localParticipant.identity]: room.localParticipant.isE2EEEnabled ? "encrypted" : "plain",
+    };
+    for (const p of room.remoteParticipants.values()) {
+      const status = remoteStatus(p.trackPublications.values(), this.decryptFailures.has(p.identity));
+      if (status) next[p.identity] = status;
+    }
+    const previous = session.encryption;
+    const keys = Object.keys(next);
+    if (keys.length === Object.keys(previous).length && keys.every((k) => previous[k] === next[k])) return;
+    this.patch({ encryption: next });
+  }
+
+  /** Ajusta la interfaz a los permisos de publicación que LiveKit dio al participante local (silencio de servidor, pantalla cortada). */
+  private syncPermissions(room: Room): void {
+    const session = this.session;
+    if (!session) return;
+    const permissions = room.localParticipant.permissions;
+    const mic = canPublishMic(permissions);
+    const screen = canPublishScreen(permissions);
+
+    if (!mic && !session.micBlocked) {
+      // Queda silenciado y sin intentar publicar; lo que ve el resto lo marca ya `serverMuted`.
+      this.patch({ micBlocked: true, muted: true, notice: SERVER_MUTED_TEXT });
+      this.enqueue(async () => {
+        if (this.room !== room) return;
+        try {
+          await room.localParticipant.setMicrophoneEnabled(false);
+        } catch {
+          // La pista ya la silenció el servidor.
+        }
+        this.pushSignal();
+      });
+    } else if (mic && session.micBlocked) {
+      // Se queda silenciado: volver a hablar es decisión del usuario (el botón se habilita de nuevo).
+      this.patch({ micBlocked: false, notice: session.notice === SERVER_MUTED_TEXT ? null : session.notice });
+    }
+
+    if (!screen && session.screenAllowed) {
+      const sharing = session.screenSharing || !!room.localParticipant.getTrackPublication(Track.Source.ScreenShare);
+      const justEnded = Date.now() - this.screenEndedAt < SCREEN_REVOKE_WINDOW_MS;
+      this.patch({ screenAllowed: false, ...(sharing || justEnded ? { screenNotice: SCREEN_STOPPED_BY_MOD_TEXT } : {}) });
+      if (sharing) void this.stopLocalScreen(room).then(() => this.syncIfLive(room));
+    } else if (screen && !session.screenAllowed) {
+      this.patch({ screenAllowed: true, screenNotice: session.screenNotice === SCREEN_STOPPED_BY_MOD_TEXT ? null : session.screenNotice });
+    }
+  }
+
   private syncIfLive(room: Room): void {
     if (this.room === room) this.syncStreams(room);
   }
@@ -453,9 +731,11 @@ export class VoiceController {
   /** Pide a LiveKit solo las pistas que tocan: micrófonos siempre; la pantalla (y su audio) de quien se mira. */
   private syncSubscriptions(room: Room): void {
     const watching = this.session?.watching ?? null;
+    const e2ee = !!this.session?.e2ee;
     for (const participant of room.remoteParticipants.values()) {
       for (const publication of participant.trackPublications.values()) {
-        const want = wantsSubscription(publication.source, participant.identity === watching);
+        // En un canal e2ee nunca se pide una pista que su publicador no marca como cifrada.
+        const want = wantsSubscription(publication.source, participant.identity === watching) && (!e2ee || publication.isEncrypted);
         if (publication.isDesired === want) continue;
         publication.setSubscribed(want);
         if (!want) this.dropTrack(participant.identity, publication);
@@ -542,7 +822,46 @@ export class VoiceController {
     for (const element of this.audio.values()) element.muted = deafened;
   }
 
+  /** ¿Debe estar abierto el micrófono? Con push-to-talk, solo con el atajo pulsado, conectado y pudiendo publicar. */
+  private micShouldBeOpen(room: Room, s: VoiceSession): boolean {
+    const base = !s.muted && !s.deafened && !s.micBlocked && !s.listenOnly && this.mayPublish(room);
+    return this.pttActive ? base && this.pttHeld && s.status === "connected" : base;
+  }
+
+  /** Lleva el micrófono al estado que toca según push-to-talk. No avisa a la API: con el atajo no se parpadea el silencio ajeno. */
+  private async syncMicrophone(): Promise<void> {
+    const room = this.room;
+    const s = this.session;
+    if (!room || !s || s.status === "disconnected" || s.status === "connecting") return;
+    const generation = this.generation;
+    const open = this.micShouldBeOpen(room, s);
+    if (room.localParticipant.isMicrophoneEnabled !== open) {
+      try {
+        await room.localParticipant.setMicrophoneEnabled(open);
+      } catch (error) {
+        if (generation !== this.generation || this.room !== room) return;
+        if (open) {
+          // Sin micrófono (permiso denegado o ausente): como al entrar, solo escuchando y anunciado como silenciado.
+          this.patch({ listenOnly: true, muted: true, notice: micErrorText(error), transmitting: false });
+          this.pushSignal();
+          return;
+        }
+        if (room.localParticipant.isMicrophoneEnabled) {
+          this.patch({ notice: "No se pudo silenciar el micrófono: sigue activo. Desconéctate si necesitas dejar de transmitir." });
+          return;
+        }
+      }
+    }
+    if (generation !== this.generation || this.room !== room) return;
+    this.patch({ transmitting: this.pttActive && room.localParticipant.isMicrophoneEnabled === true });
+  }
+
   private async enableMicrophone(room: Room, generation: number): Promise<void> {
+    if (!this.mayPublish(room)) {
+      this.patch({ listenOnly: true, muted: true, notice: E2EE_NOT_ENCRYPTED_TEXT });
+      this.pushSignal();
+      return;
+    }
     try {
       await room.localParticipant.setMicrophoneEnabled(true);
     } catch (error) {
@@ -559,15 +878,23 @@ export class VoiceController {
     const generation = this.generation;
     const previous = this.session;
     if (!room || !previous) return;
-    const micOn = !muted && !deafened;
-    let listenOnly = previous.listenOnly;
+    if (previous.micBlocked) muted = true;
+    // Con e2ee sin cifrado activo no se abre el micrófono: se queda en silencio.
     let notice: string | null = previous.notice;
+    if (!muted && !deafened && !this.mayPublish(room)) {
+      notice = E2EE_NOT_ENCRYPTED_TEXT;
+      muted = true;
+    }
+    const wantsMic = !muted && !deafened;
+    // Con push-to-talk el micrófono solo se abre mientras se mantiene el atajo.
+    const micOn = wantsMic && (!this.pttActive || this.pttHeld);
+    let listenOnly = previous.listenOnly;
     // Ensordecer es inmediato: el audio remoto se corta antes de esperar al micrófono.
     this.setRemoteMuted(deafened);
     if (deafened !== previous.deafened) this.patch({ deafened });
     try {
       await room.localParticipant.setMicrophoneEnabled(micOn);
-      if (micOn) {
+      if (wantsMic) {
         listenOnly = false;
         notice = null;
       }
@@ -588,7 +915,7 @@ export class VoiceController {
       }
     }
     if (generation !== this.generation) return;
-    this.patch({ muted, deafened, listenOnly, notice });
+    this.patch({ muted, deafened, listenOnly, notice, transmitting: this.pttActive && room.localParticipant.isMicrophoneEnabled === true });
     this.pushSignal();
   }
 

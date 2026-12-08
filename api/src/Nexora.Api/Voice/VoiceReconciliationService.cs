@@ -16,7 +16,7 @@ namespace Nexora.Api.Voice;
 /// Entre instancias, una sola hace cada pasada (bloqueo en Redis).
 /// </summary>
 public sealed class VoiceReconciliationService(
-    VoiceState state, VoiceEventPublisher events, VoiceCleanupService cleanup, ILiveKitRooms rooms,
+    VoiceState state, VoiceEventPublisher events, VoiceCleanupService cleanup, VoiceModerationService moderation, ILiveKitRooms rooms,
     IServiceScopeFactory scopes, IOptions<LiveKitOptions> options, ILogger<VoiceReconciliationService> logger) : BackgroundService
 {
     private TimeSpan Timeout => TimeSpan.FromSeconds(Math.Max(1, options.Value.RequestTimeoutSeconds));
@@ -99,6 +99,10 @@ public sealed class VoiceReconciliationService(
         var members = await db.Members.AsNoTracking().Where(m => m.ServerId == serverId && userIds.Contains(m.UserId))
             .Select(m => new { m.UserId, m.User.DisplayName }).ToDictionaryAsync(m => m.UserId, m => m.DisplayName, ct);
 
+        // Silencios de servidor vigentes entre los presentes: el permiso en LiveKit y el estado visible deben coincidir con ellos.
+        var muted = (await db.VoiceMutes.AsNoTracking().Where(m => m.ServerId == serverId && userIds.Contains(m.UserId))
+            .Select(m => m.UserId).ToListAsync(ct)).ToHashSet();
+
         var fixes = 0;
         VoiceApplyResult? last = null;
         var present = new HashSet<Guid>();
@@ -107,8 +111,12 @@ public sealed class VoiceReconciliationService(
             if (Guid.TryParse(participant.Identity, out var userId) && members.TryGetValue(userId, out var displayName))
             {
                 present.Add(userId);
-                var result = await state.JoinAsync(channelId, userId, displayName, participant.Sid, participant.JoinedAtMs);
+                var isMuted = muted.Contains(userId);
+                var result = await state.JoinAsync(channelId, userId, displayName, participant.Sid, participant.JoinedAtMs, isMuted);
                 if (result.Changed) { last = result; fixes++; }
+                var flag = await state.SetServerMutedAsync(channelId, userId, isMuted);
+                if (flag.Changed) { last = flag; fixes++; }
+                if (isMuted == participant.MicrophoneAllowed && await moderation.TrySetMicrophoneAsync(channelId, userId, !isMuted)) fixes++;
                 // Las pistas reales mandan sobre lo que dijeran los webhooks de pistas (perdidos o desordenados).
                 var screen = await state.ForceScreenSharingAsync(channelId, userId, participant.Sid, participant.ScreenTrackSid);
                 if (screen.Changed) { last = screen; fixes++; }

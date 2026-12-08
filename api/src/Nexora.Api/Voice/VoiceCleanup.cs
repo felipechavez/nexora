@@ -11,8 +11,10 @@ namespace Nexora.Api.Voice;
 /// <list type="bullet">
 /// <item>UserId y ChannelId: sacar al usuario de la sala de ese canal.</item>
 /// <item>UserId sin ChannelId: sacar al usuario de TODAS las salas de voz del servidor.</item>
-/// <item>ChannelId sin UserId: borrar la sala del canal.</item>
+/// <item>ChannelId sin UserId: borrar la sala del canal (con <c>Force</c>, también si el canal sigue existiendo: desconecta a todos).</item>
 /// </list>
+/// <c>Force</c> (desconexión por moderación): la fila se aplica aunque el usuario siga siendo miembro y aunque su último
+/// token sea de ese canal; solo se descarta si el canal ya no existe.
 /// Todas son idempotentes. Sin claves foráneas: la fila debe sobrevivir al borrado del servidor o del usuario.
 /// </summary>
 public class VoiceCleanup
@@ -22,12 +24,14 @@ public class VoiceCleanup
     public Guid? ChannelId { get; set; }
     public Guid? UserId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    public bool Force { get; set; }
 
-    public static VoiceCleanup RemoveUser(Guid serverId, Guid userId, Guid? channelId, TimeProvider time) =>
-        new() { Id = Guid.NewGuid(), ServerId = serverId, UserId = userId, ChannelId = channelId, CreatedAt = time.GetUtcNow() };
+    public static VoiceCleanup RemoveUser(Guid serverId, Guid userId, Guid? channelId, TimeProvider time, bool force = false) =>
+        new() { Id = Guid.NewGuid(), ServerId = serverId, UserId = userId, ChannelId = channelId, CreatedAt = time.GetUtcNow(), Force = force };
 
-    public static VoiceCleanup DeleteRoom(Guid serverId, Guid channelId, TimeProvider time) =>
-        new() { Id = Guid.NewGuid(), ServerId = serverId, ChannelId = channelId, CreatedAt = time.GetUtcNow() };
+    /// <param name="force">Cierra la sala aunque el canal siga existiendo (cambio del cifrado de extremo a extremo).</param>
+    public static VoiceCleanup DeleteRoom(Guid serverId, Guid channelId, TimeProvider time, bool force = false) =>
+        new() { Id = Guid.NewGuid(), ServerId = serverId, ChannelId = channelId, CreatedAt = time.GetUtcNow(), Force = force };
 }
 
 /// <summary>
@@ -47,7 +51,7 @@ public sealed class VoiceCleanupService(
         if (list.Count == 0) return;
         try
         {
-            await Task.WhenAll(list.Select(c => ProcessAsync(c.Id, c.ServerId, c.ChannelId, c.UserId, CancellationToken.None)))
+            await Task.WhenAll(list.Select(c => ProcessAsync(c.Id, c.ServerId, c.ChannelId, c.UserId, c.Force, CancellationToken.None)))
                 .WaitAsync(Timeout);
         }
         catch (Exception ex)
@@ -66,10 +70,10 @@ public sealed class VoiceCleanupService(
         if (expired > 0) logger.LogWarning("Se descartaron {Count} limpiezas de voz que llevaban demasiado tiempo fallando.", expired);
 
         var pending = await db.VoiceCleanups.AsNoTracking().OrderBy(c => c.CreatedAt).Take(100)
-            .Select(c => new { c.Id, c.ServerId, c.ChannelId, c.UserId }).ToListAsync(ct);
+            .Select(c => new { c.Id, c.ServerId, c.ChannelId, c.UserId, c.Force }).ToListAsync(ct);
         var done = 0;
         foreach (var item in pending)
-            if (await ProcessAsync(item.Id, item.ServerId, item.ChannelId, item.UserId, ct)) done++;
+            if (await ProcessAsync(item.Id, item.ServerId, item.ChannelId, item.UserId, item.Force, ct)) done++;
         return done;
     }
 
@@ -77,10 +81,12 @@ public sealed class VoiceCleanupService(
     /// ¿Sigue procediendo la limpieza? Con LiveKit caído la fila puede aplicarse mucho después: no debe expulsar a quien
     /// ya volvió al servidor o a ese canal (su último token es el de ese canal) ni borrar una sala cuyo canal existe.
     /// </summary>
-    private async Task<bool> StillAppliesAsync(NexoraDbContext db, Guid serverId, Guid? channelId, Guid? userId, CancellationToken ct)
+    private async Task<bool> StillAppliesAsync(
+        NexoraDbContext db, Guid serverId, Guid? channelId, Guid? userId, bool force, CancellationToken ct)
     {
         if (userId is { } user)
         {
+            if (force) return channelId is not { } forced || await db.Channels.AsNoTracking().AnyAsync(c => c.Id == forced, ct);
             var isMember = await db.Members.AsNoTracking().AnyAsync(m => m.ServerId == serverId && m.UserId == user, ct);
             if (channelId is not { } channel) return !isMember;
             if (!await db.Channels.AsNoTracking().AnyAsync(c => c.Id == channel, ct)) return false; // sala ya borrada
@@ -88,10 +94,12 @@ public sealed class VoiceCleanupService(
             try { return await state.GetIssuedAsync(user) != channel; }
             catch (Exception ex) when (ex is not OperationCanceledException) { return true; } // sin Redis, se aplica
         }
-        return channelId is { } room && !await db.Channels.AsNoTracking().AnyAsync(c => c.Id == room, ct);
+        if (channelId is not { } room) return false;
+        var exists = await db.Channels.AsNoTracking().AnyAsync(c => c.Id == room, ct);
+        return force ? exists : !exists;
     }
 
-    private async Task<bool> ProcessAsync(Guid id, Guid serverId, Guid? channelId, Guid? userId, CancellationToken ct)
+    private async Task<bool> ProcessAsync(Guid id, Guid serverId, Guid? channelId, Guid? userId, bool force, CancellationToken ct)
     {
         try
         {
@@ -99,10 +107,10 @@ public sealed class VoiceCleanupService(
             cts.CancelAfter(Timeout);
             using var scope = scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<NexoraDbContext>();
-            if (await StillAppliesAsync(db, serverId, channelId, userId, cts.Token))
+            if (await StillAppliesAsync(db, serverId, channelId, userId, force, cts.Token))
             {
                 if (userId is { } user) await RemoveUserAsync(serverId, user, channelId, cts.Token);
-                else if (channelId is { } channel) await DeleteRoomAsync(channel, cts.Token);
+                else if (channelId is { } channel) await DeleteRoomAsync(serverId, channel, force, cts.Token);
             }
             await db.VoiceCleanups.Where(c => c.Id == id).ExecuteDeleteAsync(CancellationToken.None);
             return true;
@@ -136,9 +144,11 @@ public sealed class VoiceCleanupService(
         }));
     }
 
-    private async Task DeleteRoomAsync(Guid channelId, CancellationToken ct)
+    private async Task DeleteRoomAsync(Guid serverId, Guid channelId, bool force, CancellationToken ct)
     {
         await rooms.DeleteRoomAsync(VoiceRooms.NameOf(channelId), ct);
-        await state.ClearAsync(channelId);
+        var result = await state.ClearAsync(channelId);
+        // El canal sigue existiendo: los demás clientes deben ver la sala vacía (si se borra el canal, ya reciben ChannelDeleted).
+        if (force && result.Changed) await events.PublishAsync(serverId, channelId, result);
     }
 }

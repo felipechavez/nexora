@@ -5,10 +5,22 @@ import {
 } from "./state";
 
 const p = (userId: string, extra: Partial<VoiceParticipant> = {}): VoiceParticipant => ({
-  userId, displayName: `Usuario ${userId}`, selfMute: false, selfDeaf: false, screenSharing: false, ...extra,
+  userId, displayName: `Usuario ${userId}`, selfMute: false, selfDeaf: false, screenSharing: false, serverMuted: false, ...extra,
 });
 const state = (version: number, participants: VoiceParticipant[], channelId = "c1"): VoiceChannelState => ({
   serverId: "s1", channelId, version, participants,
+});
+
+describe("estado de voz: silencio de servidor", () => {
+  it("serverMuted viaja con el estado completo: se aplica, se conserva al reconectar y se quita con la versión siguiente", () => {
+    let s = applyVoiceState(emptyVoiceStates, state(1, [p("a"), p("b")]));
+    s = applyVoiceState(s, state(2, [p("a"), p("b", { serverMuted: true })]));
+    expect(participantsOf(s, "c1").map((x) => x.serverMuted)).toEqual([false, true]);
+    // Un evento viejo no lo deshace.
+    expect(applyVoiceState(s, state(1, [p("a"), p("b")]))).toBe(s);
+    s = applyVoiceState(s, state(3, [p("a"), p("b", { serverMuted: false })]));
+    expect(participantsOf(s, "c1").map((x) => x.serverMuted)).toEqual([false, false]);
+  });
 });
 
 describe("estado de voz: versiones", () => {

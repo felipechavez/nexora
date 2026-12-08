@@ -135,10 +135,10 @@ export async function crearCanal(request: APIRequestContext, usuario: Usuario, s
 }
 
 /** Canal de voz (`type: "Voice"` en la API). Devuelve su ID. */
-export async function crearCanalDeVoz(request: APIRequestContext, usuario: Usuario, serverId: string, nombre: string): Promise<{ id: string; name: string }> {
+export async function crearCanalDeVoz(request: APIRequestContext, usuario: Usuario, serverId: string, nombre: string, e2ee = false): Promise<{ id: string; name: string }> {
   const respuesta = await request.post(`/api/servers/${serverId}/channels`, {
     headers: autorizacion(usuario.token),
-    data: { name: nombre, type: "Voice" },
+    data: e2ee ? { name: nombre, type: "Voice", e2ee: true } : { name: nombre, type: "Voice" },
   });
   await comprobar(respuesta, "No se pudo crear el canal de voz de prueba");
   return (await respuesta.json()) as { id: string; name: string };
@@ -164,6 +164,20 @@ export async function cambiarRol(request: APIRequestContext, propietario: Usuari
     data: { role },
   });
   await comprobar(respuesta, "No se pudo cambiar el rol de prueba");
+}
+
+/** Veta (PUT) o levanta el veto (DELETE) por la API; devuelve el estado HTTP para poder comprobar rechazos. */
+export async function cambiarVeto(request: APIRequestContext, moderador: Usuario, serverId: string, userId: string, vetar: boolean): Promise<number> {
+  const url = `/api/servers/${serverId}/bans/${userId}`;
+  const headers = autorizacion(moderador.token);
+  return (vetar ? await request.put(url, { headers }) : await request.delete(url, { headers })).status();
+}
+
+/** Silencio de servidor por la API (PUT/DELETE .../voice/mutes/{userId}). */
+export async function cambiarSilencioDeServidor(request: APIRequestContext, moderador: Usuario, serverId: string, userId: string, silenciar: boolean): Promise<void> {
+  const url = `/api/servers/${serverId}/voice/mutes/${userId}`;
+  const headers = autorizacion(moderador.token);
+  await comprobar(silenciar ? await request.put(url, { headers }) : await request.delete(url, { headers }), "No se pudo cambiar el silencio de servidor");
 }
 
 /** Estado HTTP de aceptar una invitación (para comprobar que una invitación revocada ya no sirve). */

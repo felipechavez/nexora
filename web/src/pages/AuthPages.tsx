@@ -118,6 +118,9 @@ export function RegisterPage() {
   return <RegisterForm initialCode="" {...(from ? { loginState: { from } } : {})} />;
 }
 
+/** La API responde 403 al aceptar una invitación solo cuando hay un veto vigente en ese servidor. */
+const BANNED_INVITE_TEXT = "Te han vetado de este servidor: no puedes entrar con una invitación mientras dure el veto.";
+
 /** Enlace de invitación: sin sesión, registro con el código relleno; con sesión, acepta y entra al servidor. */
 export function InvitePage() {
   const { code = "" } = useParams();
@@ -133,7 +136,7 @@ export function InvitePage() {
     accepting.current ??= invitesApi.accept(code);
     accepting.current.then(
       (server) => active && void navigate(`/servers/${server.id}`, { replace: true }),
-      (e: unknown) => active && setError(errorText(e)),
+      (e: unknown) => active && setError(e instanceof ApiError && e.status === 403 ? BANNED_INVITE_TEXT : errorText(e)),
     );
     return () => {
       active = false;

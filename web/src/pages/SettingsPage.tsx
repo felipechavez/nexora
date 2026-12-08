@@ -1,13 +1,19 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
-import { invitesApi, membersApi, serversApi } from "../api/client";
+import { bansApi, invitesApi, membersApi, moderationApi, serversApi } from "../api/client";
 import { ApiError } from "../api/errors";
-import { hasRole, type Invite, type Member, type Role, type Server } from "../api/types";
+import { hasRole, type Ban, type Invite, type Member, type ModerationEntry, type Role, type Server } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Alert } from "../components/Alert";
 import { ConfirmDialog } from "../components/Dialogs";
 import { Field } from "../components/Field";
+import { DesktopSection } from "../desktop/DesktopSection";
+import { isDesktop } from "../desktop";
 import { errorText, useLoad } from "../hooks";
+import { moderationErrorText } from "../moderation/errors";
+import { describeEntry } from "../moderation/log";
+import { MemberModerationDialog, type MemberModerationAction } from "../moderation/MemberModerationDialog";
+import { canModerate } from "../moderation/permissions";
 import { inviteLink, ROLE_LABEL } from "./labels";
 import { useServers } from "./ServersContext";
 
@@ -172,9 +178,9 @@ function InvitesSection({ serverId }: { serverId: string }) {
   );
 }
 
-type MemberAction = { kind: "kick"; member: Member } | { kind: "leave" };
+type MemberAction = MemberModerationAction | { kind: "leave" };
 
-function MembersSection({ server }: { server: Server }) {
+function MembersSection({ server, onModerated }: { server: Server; onModerated: () => void }) {
   const { user } = useAuth();
   const { remove } = useServers();
   const navigate = useNavigate();
@@ -184,10 +190,7 @@ function MembersSection({ server }: { server: Server }) {
   const isOwner = server.role === "Owner";
 
   // La API decide: esto solo evita mostrar botones que sabemos que serán rechazados.
-  function canKick(member: Member): boolean {
-    if (member.userId === user?.id) return false;
-    return isOwner || (server.role === "Admin" && member.role === "Member");
-  }
+  const canKick = (member: Member): boolean => canModerate({ id: user?.id, role: server.role }, { id: member.userId, role: member.role });
 
   async function changeRole(member: Member, role: Exclude<Role, "Owner">) {
     setActionError(null);
@@ -221,9 +224,14 @@ function MembersSection({ server }: { server: Server }) {
               <span className={`role role-${member.role.toLowerCase()}`}>{ROLE_LABEL[member.role]}</span>
             )}
             {canKick(member) && (
-              <button type="button" className="danger" onClick={() => setAction({ kind: "kick", member })} aria-label={`Expulsar a ${member.displayName}`}>
-                Expulsar
-              </button>
+              <>
+                <button type="button" className="danger" onClick={() => setAction({ kind: "kick", member })} aria-label={`Expulsar a ${member.displayName}`}>
+                  Expulsar
+                </button>
+                <button type="button" className="danger" onClick={() => setAction({ kind: "ban", member })} aria-label={`Vetar a ${member.displayName}`}>
+                  Vetar
+                </button>
+              </>
             )}
           </li>
         ))}
@@ -233,15 +241,15 @@ function MembersSection({ server }: { server: Server }) {
           <button type="button" className="danger" onClick={() => setAction({ kind: "leave" })}>Abandonar servidor</button>
         </div>
       )}
-      {action?.kind === "kick" && (
-        <ConfirmDialog
-          title="Expulsar miembro"
-          message={`¿Seguro que quieres expulsar a ${action.member.displayName}?`}
-          confirmLabel="Expulsar"
+      {(action?.kind === "kick" || action?.kind === "ban") && (
+        <MemberModerationDialog
+          serverId={server.id}
+          action={action}
           onClose={() => setAction(null)}
-          onConfirm={async () => {
-            await membersApi.kick(server.id, action.member.userId);
-            members.setData((previous) => (previous ?? []).filter((m) => m.userId !== action.member.userId));
+          onDone={({ member }) => {
+            members.setData((previous) => (previous ?? []).filter((m) => m.userId !== member.userId));
+            // Un veto cambia la lista de vetados y toda acción añade una entrada al registro.
+            onModerated();
           }}
         />
       )}
@@ -262,10 +270,95 @@ function MembersSection({ server }: { server: Server }) {
   );
 }
 
+function BansSection({ serverId, version, onLifted }: { serverId: string; version: number; onLifted: () => void }) {
+  const bans = useLoad(() => bansApi.list(serverId), `bans:${serverId}:${version}`);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function lift(ban: Ban) {
+    setBusy(ban.userId);
+    setError(null);
+    try {
+      await bansApi.unban(serverId, ban.userId);
+      bans.setData((previous) => (previous ?? []).filter((b) => b.userId !== ban.userId));
+      onLifted();
+    } catch (e) {
+      setError(moderationErrorText(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section aria-labelledby="bans-title">
+      <h2 id="bans-title">Vetados</h2>
+      <Alert message={bans.error?.message ?? error} />
+      {bans.data && bans.data.length === 0 && <p className="muted">No hay usuarios vetados.</p>}
+      <ul className="member-table">
+        {(bans.data ?? []).map((ban) => (
+          <li key={ban.userId} data-testid="ban-item">
+            <span className="member-name">{ban.displayName}</span>
+            <span className="meta muted">desde {formatDate(ban.createdAt)}</span>
+            <button type="button" className="secondary" disabled={busy === ban.userId} onClick={() => void lift(ban)} aria-label={`Levantar el veto a ${ban.displayName}`}>
+              Levantar veto
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+interface LogPage {
+  items: ModerationEntry[];
+  hasMore: boolean;
+}
+
+function ModerationLogSection({ serverId, version }: { serverId: string; version: number }) {
+  const log = useLoad<LogPage>(() => moderationApi.log(serverId), `modlog:${serverId}:${version}`);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function more() {
+    const last = log.data?.items.at(-1);
+    if (!last) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const page = await moderationApi.log(serverId, last.id);
+      log.setData((previous) => ({ items: [...(previous?.items ?? []), ...page.items], hasMore: page.hasMore }));
+    } catch (e) {
+      setError(moderationErrorText(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="modlog-title">
+      <h2 id="modlog-title">Registro de moderación</h2>
+      <Alert message={log.error?.message ?? error} />
+      {log.data && log.data.items.length === 0 && <p className="muted">Todavía no hay acciones de moderación.</p>}
+      <ul className="moderation-log">
+        {(log.data?.items ?? []).map((entry) => (
+          <li key={entry.id} data-testid="moderation-entry">
+            <span>{describeEntry(entry)}</span>
+            <span className="meta muted">{formatDate(entry.createdAt)}</span>
+          </li>
+        ))}
+      </ul>
+      {log.data?.hasMore && (
+        <button type="button" className="secondary" disabled={loadingMore} onClick={() => void more()}>Cargar más</button>
+      )}
+    </section>
+  );
+}
+
 export function SettingsPage() {
   const { serverId = "" } = useParams();
   const { servers } = useServers();
   const server = servers.find((s) => s.id === serverId);
+  const [version, setVersion] = useState(0);
   if (!server) return <Navigate to="/" replace />;
 
   return (
@@ -276,8 +369,11 @@ export function SettingsPage() {
         <p className="muted">Tu rol: {ROLE_LABEL[server.role]}</p>
       </header>
       <GeneralSection key={server.id} server={server} />
+      {isDesktop() && <DesktopSection />}
       {hasRole(server.role, "Admin") && <InvitesSection serverId={server.id} />}
-      <MembersSection server={server} />
+      <MembersSection server={server} onModerated={() => setVersion((v) => v + 1)} />
+      {hasRole(server.role, "Admin") && <BansSection serverId={server.id} version={version} onLifted={() => setVersion((v) => v + 1)} />}
+      {hasRole(server.role, "Admin") && <ModerationLogSection serverId={server.id} version={version} />}
     </main>
   );
 }

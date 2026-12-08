@@ -1,0 +1,256 @@
+# Producción en un único VPS. Independiente del compose de desarrollo (infra/docker-compose.yml).
+# Guía: infra/PRODUCCION.md. Las variables salen de infra/.env (copia de infra/env.prod.example).
+#
+# Solo se publican al host: 80/tcp y 443/tcp (Caddy), 7881/tcp y 7882/udp (RTC de LiveKit) y 3478/udp (TURN/UDP).
+# La API, PostgreSQL, Redis y MinIO solo son accesibles por la red interna de Docker (MinIO, además, a través de Caddy
+# en S3_DOMAIN para las URL prefirmadas).
+#
+# RTC de LiveKit en modo de un solo puerto (7881/tcp + 7882/udp) en lugar de un rango UDP: así Docker no tiene que
+# publicar miles de puertos (cada uno es una regla de proxy/NAT), con un rendimiento equivalente para este tamaño.
+name: nexora-prod
+
+# Rotación de los logs de Docker (json-file): sin límite, los logs de un contenedor crecen hasta llenar el disco.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  caddy:
+    build:
+      context: ..
+      dockerfile: infra/caddy.Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+      livekit:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?definelo-en-infra-env}
+      LIVEKIT_DOMAIN: ${LIVEKIT_DOMAIN:?definelo-en-infra-env}
+      TURN_DOMAIN: ${TURN_DOMAIN:?definelo-en-infra-env}
+      S3_DOMAIN: ${S3_DOMAIN:?definelo-en-infra-env}
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      default:
+        # IP fija: es el único proxy en el que confía la API para X-Forwarded-For.
+        ipv4_address: 172.29.240.2
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+      # Releases de la app de escritorio (latest.json e instaladores firmados): solo lectura. Ver infra/PRODUCCION.md.
+      - ${NEXORA_DESKTOP_DIR:-./desktop-releases}:/srv/desktop:ro
+    healthcheck:
+      # API de administración de Caddy, solo dentro del contenedor.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    logging: *default-logging
+
+  api:
+    build:
+      context: ../api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=nexora;Username=nexora;Password=${POSTGRES_PASSWORD:?definelo-en-infra-env}"
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?definelo-en-infra-env}
+      # Fijos en producción: no se pueden relajar desde infra/.env.
+      Auth__CookieSecure: "true"
+      RateLimiting__Enabled: "true"
+      Database__MigrateOnStartup: "true"
+      # Detrás de Caddy: la IP del cliente llega en X-Forwarded-For. Solo se confía en la IP fija de Caddy.
+      ForwardedHeaders__Enabled: "true"
+      ForwardedHeaders__KnownProxies__0: 172.29.240.2
+      Redis__ConnectionString: "redis:6379,password=${REDIS_PASSWORD:?definelo-en-infra-env}"
+      S3__Endpoint: http://minio:9000
+      # Host que ve el navegador (Caddy en S3_DOMAIN): las URL prefirmadas se firman para él.
+      S3__PublicEndpoint: https://${S3_DOMAIN:?definelo-en-infra-env}
+      S3__AccessKey: ${MINIO_ROOT_USER:?definelo-en-infra-env}
+      S3__SecretKey: ${MINIO_ROOT_PASSWORD:?definelo-en-infra-env}
+      S3__Bucket: nexora-attachments
+      S3__CorsAllowedOrigins__0: https://${APP_DOMAIN:?definelo-en-infra-env}
+      # LiveKit: la API usa la URL interna (RoomService) y entrega al navegador la pública.
+      LiveKit__Url: http://livekit:7880
+      LiveKit__PublicUrl: wss://${LIVEKIT_DOMAIN:?definelo-en-infra-env}
+      LiveKit__ApiKey: ${LIVEKIT_API_KEY:?definelo-en-infra-env}
+      LiveKit__ApiSecret: ${LIVEKIT_API_SECRET:?definelo-en-infra-env}
+      # Logs de la API en JSON (una línea por evento), para docker compose logs / jq.
+      Logging__Console__FormatterName: json
+      Logging__Console__FormatterOptions__UseUtcTimestamp: "true"
+      Logging__Console__FormatterOptions__TimestampFormat: "yyyy-MM-ddTHH:mm:ss.fffZ "
+      # Métricas: /metrics solo se sirve en el puerto interno 9464 (no se publica ni lo proxifica Caddy, que va al 8080).
+      ASPNETCORE_HTTP_PORTS: "8080;9464"
+      Metrics__Enabled: "true"
+      Metrics__Port: "9464"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\r\n\r\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+    logging: *default-logging
+
+  postgres:
+    image: postgres:17.6-alpine
+    environment:
+      POSTGRES_DB: nexora
+      POSTGRES_USER: nexora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?definelo-en-infra-env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexora -d nexora"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *default-logging
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?definelo-en-infra-env}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?definelo-en-infra-env}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: *default-logging
+
+  # Fork comunitario (pgsty/minio): MinIO ya no publica imágenes oficiales en Docker Hub ni en Quay.
+  # Misma imagen que el compose de desarrollo, fijada por digest del índice multiarquitectura.
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?definelo-en-infra-env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?definelo-en-infra-env}
+      # MinIO no admite CORS por bucket: se configura en el servidor.
+      MINIO_API_CORS_ALLOW_ORIGIN: https://${APP_DOMAIN:?definelo-en-infra-env}
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+  livekit:
+    image: livekit/livekit-server:v1.9.0
+    # El YAML necesita el nombre de la clave (webhooks) y el dominio TURN: se sustituyen ${NEXORA_WEBHOOK_API_KEY} y
+    # ${NEXORA_TURN_DOMAIN} al arrancar (sed) y se escribe en /tmp, así los valores no están en ningún archivo versionado.
+    # La clave debe ser alfanumérica y el dominio solo letras, números, puntos y guiones (si no, el sed los
+    # interpretaría): si no lo son, el contenedor falla al arrancar.
+    entrypoint: ["/bin/sh", "-c", "case \"$$NEXORA_WEBHOOK_API_KEY\" in ''|*[!A-Za-z0-9]*) echo 'LIVEKIT_API_KEY debe ser alfanumerica' >&2; exit 1;; esac; case \"$$NEXORA_TURN_DOMAIN\" in ''|*[!A-Za-z0-9.-]*) echo 'TURN_DOMAIN no es un dominio valido' >&2; exit 1;; esac; sed -e \"s|[$$]{NEXORA_WEBHOOK_API_KEY}|$$NEXORA_WEBHOOK_API_KEY|g\" -e \"s|[$$]{NEXORA_TURN_DOMAIN}|$$NEXORA_TURN_DOMAIN|g\" /etc/livekit.yaml > /tmp/livekit.yaml && exec /livekit-server --config /tmp/livekit.yaml"]
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?definelo-en-infra-env}: ${LIVEKIT_API_SECRET:?definelo-en-infra-env}"
+      NEXORA_WEBHOOK_API_KEY: ${LIVEKIT_API_KEY:?definelo-en-infra-env}
+      NEXORA_TURN_DOMAIN: ${TURN_DOMAIN:?definelo-en-infra-env}
+    ports:
+      # RTC. La señalización (7880) y TURN/TLS (5349) solo se alcanzan por Caddy, dentro de la red de Docker.
+      - "7881:7881"
+      - "7882:7882/udp"
+      # TURN/UDP.
+      - "3478:3478/udp"
+    volumes:
+      - ./livekit.prod.yaml:/etc/livekit.yaml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+  # Observabilidad (opcional): docker compose -f infra/docker-compose.prod.yml --profile observabilidad up -d
+  # Sin puertos publicados, salvo Grafana en 127.0.0.1 (acceso por túnel SSH). Ver infra/PRODUCCION.md.
+  prometheus:
+    profiles: ["observabilidad"]
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=5GB
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+  grafana:
+    profiles: ["observabilidad"]
+    image: grafana/grafana:12.3.0@sha256:70d9599b186ce287be0d2c5ba9a78acb2e86c1a68c9c41449454d0fc3eeb84e8
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    # Compose interpola todo el archivo aunque el perfil esté inactivo, así que ${VAR:?} rompería el resto del stack:
+    # la contraseña se exige aquí, al arrancar el contenedor. Sin GRAFANA_ADMIN_PASSWORD, Grafana no arranca.
+    entrypoint: ["/bin/sh", "-c", "[ -n \"$$GRAFANA_ADMIN_PASSWORD\" ] || { echo 'GRAFANA_ADMIN_PASSWORD es obligatoria en infra/.env' >&2; exit 1; }; export GF_SECURITY_ADMIN_PASSWORD=\"$$GRAFANA_ADMIN_PASSWORD\"; exec /run.sh"]
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      # Sin valor: se toma de GRAFANA_ADMIN_PASSWORD en infra/.env (vacía si falta; ver entrypoint).
+      - GRAFANA_ADMIN_PASSWORD
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+    ports:
+      # Solo loopback: se accede por túnel SSH.
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+    logging: *default-logging
+
+networks:
+  default:
+    ipam:
+      config:
+        # Subred fija para dar IP fija a Caddy. Los demás contenedores reciben IP de ip_range, así que ninguno puede
+        # quedarse con la de Caddy. Si la subred choca con otra del servidor, cámbiala aquí, en ipv4_address de Caddy
+        # y en ForwardedHeaders__KnownProxies__0.
+        - subnet: 172.29.240.0/24
+          ip_range: 172.29.240.128/25
+
+volumes:
+  postgres-data:
+  redis-data:
+  minio-data:
+  caddy-data:
+  caddy-config:
+  prometheus-data:
+  grafana-data:

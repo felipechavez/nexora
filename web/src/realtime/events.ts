@@ -11,7 +11,8 @@ export interface HubEvents {
   ChannelUpdated: { serverId: string; channel: Channel };
   ChannelDeleted: { serverId: string; channelId: string };
   MemberJoined: { serverId: string; member: Member };
-  MemberLeft: { serverId: string; userId: string };
+  /** `banned` solo es true para el afectado cuando fue un veto. */
+  MemberLeft: { serverId: string; userId: string; banned?: boolean };
   MemberRoleChanged: { serverId: string; userId: string; role: Role };
   ServerDeleted: { serverId: string };
   /** Estado completo del canal de voz, no un delta. */

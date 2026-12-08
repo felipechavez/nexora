@@ -1,0 +1,29 @@
+# Configuración de LiveKit para producción (ver infra/docker-compose.prod.yml y infra/PRODUCCION.md).
+# El par de claves llega por LIVEKIT_KEYS. Los marcadores ${NEXORA_...} los sustituye el compose al arrancar
+# (sed) a partir de variables de entorno, para no escribir valores propios del despliegue en un archivo versionado.
+port: 7880
+rtc:
+  # Un solo puerto TCP y un solo puerto UDP (modo "single port"): así Docker no publica miles de puertos.
+  tcp_port: 7881
+  udp_port: 7882
+  # Anuncia la IP pública del VPS (se descubre por STUN al arrancar) como candidata ICE.
+  use_external_ip: true
+turn:
+  enabled: true
+  domain: ${NEXORA_TURN_DOMAIN}
+  # TURN/TLS: Caddy (layer4) recibe en el 443 por SNI, termina TLS y reenvía TCP plano a tls_port.
+  tls_port: 5349
+  external_tls: true
+  # TURN/UDP, publicado en el host.
+  udp_port: 3478
+webhook:
+  # Solo el NOMBRE de la clave (el secreto se saca de LIVEKIT_KEYS). La llamada va por la red interna de Docker:
+  # Caddy no expone esta ruta.
+  api_key: ${NEXORA_WEBHOOK_API_KEY}
+  urls:
+    - http://api:8080/api/livekit/webhook
+logging:
+  level: info
+# Métricas Prometheus (/metrics en este puerto). No se publica en el compose ni lo proxifica Caddy: solo lo ve la red
+# interna de Docker (lo consulta el Prometheus del perfil "observabilidad").
+prometheus_port: 6789

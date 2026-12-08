@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Nexora.Api.Common;
 using Nexora.Api.Data;
+using Nexora.Api.Moderation;
 using Nexora.Api.Realtime;
 using Nexora.Api.Voice;
 
@@ -64,6 +65,19 @@ public static class MemberEndpoints
     internal static MembershipRevocation Revocation(Guid userId, Guid serverId, TimeProvider time) =>
         new() { Id = Guid.NewGuid(), UserId = userId, ServerId = serverId, RevokedAt = time.GetUtcNow() };
 
+    /// <summary>
+    /// Deja en el contexto, para guardarlo en UNA transacción, todo lo que implica expulsar a un miembro: el borrado de la
+    /// membresía, su revocación y la salida de las salas de voz. Lo comparten la expulsión y el veto.
+    /// </summary>
+    internal static VoiceCleanup StageExpulsion(NexoraDbContext db, Member target, TimeProvider time)
+    {
+        db.Members.Remove(target);
+        db.MembershipRevocations.Add(Revocation(target.UserId, target.ServerId, time));
+        var cleanup = VoiceCleanup.RemoveUser(target.ServerId, target.UserId, null, time);
+        db.VoiceCleanups.Add(cleanup);
+        return cleanup;
+    }
+
     private static async Task<IResult> Kick(
         Guid serverId, Guid userId, NexoraDbContext db, RealtimeNotifier notifier, VoiceCleanupService voice, TimeProvider time,
         System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
@@ -81,10 +95,8 @@ public static class MemberEndpoints
         if (caller!.Role != ServerRole.Owner && target.Role != ServerRole.Member)
             return ApiResults.Forbidden();
 
-        db.Members.Remove(target);
-        db.MembershipRevocations.Add(Revocation(userId, serverId, time)); // misma transacción que el borrado
-        var cleanup = VoiceCleanup.RemoveUser(serverId, userId, null, time); // y la salida de las salas de voz
-        db.VoiceCleanups.Add(cleanup);
+        var cleanup = StageExpulsion(db, target, time); // un solo SaveChanges: borrado, revocación, voz y registro
+        ModerationSupport.Log(db, time, serverId, caller.UserId, ModerationActionType.Kick, userId);
         await db.SaveChangesAsync(ct);
         await notifier.MemberLeftAsync(serverId, userId, notifyUser: true);
         await voice.TryNowAsync([cleanup]);

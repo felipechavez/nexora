@@ -1,0 +1,10 @@
+# Solo el cliente web y el Caddyfile entran en el contexto (la raíz del repositorio).
+*
+!web
+!infra/Caddyfile
+web/node_modules
+web/dist
+web/e2e-capturas
+web/playwright-report
+web/test-results
+web/.env*

@@ -1,8 +1,10 @@
+using System.Net;
 using System.Text;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http.Json;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Livekit.Server.Sdk.Dotnet;
@@ -14,9 +16,11 @@ using Nexora.Api.Common;
 using Nexora.Api.Data;
 using Nexora.Api.Invites;
 using Nexora.Api.Messages;
+using Nexora.Api.Moderation;
 using Nexora.Api.Realtime;
 using Nexora.Api.Servers;
 using Nexora.Api.Voice;
+using OpenTelemetry.Metrics;
 using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -34,6 +38,28 @@ services.AddOptions<JwtOptions>().Bind(config.GetSection(JwtOptions.Section))
     .ValidateOnStart();
 services.AddOptions<AuthOptions>().Bind(config.GetSection(AuthOptions.Section));
 services.AddOptions<RateLimitingOptions>().Bind(config.GetSection(RateLimitingOptions.Section));
+// Detrás de un proxy inverso (producción) la IP del cliente llega en X-Forwarded-For. Solo se aplica si se activa,
+// y solo desde los proxies/redes indicados: confiar en cualquiera permitiría falsear la IP y esquivar el límite.
+services.AddOptions<ForwardedHeadersSettings>().Bind(config.GetSection(ForwardedHeadersSettings.Section))
+    .Validate(o => !o.Enabled || ((o.KnownProxies.Length > 0 || o.KnownNetworks.Length > 0)
+            && o.KnownProxies.All(p => IPAddress.TryParse(p, out _))
+            && o.KnownNetworks.All(n => System.Net.IPNetwork.TryParse(n, out _))),
+        "ForwardedHeaders: con Enabled hace falta al menos un proxy (KnownProxies) o red (KnownNetworks) válidos.")
+    .ValidateOnStart();
+services.AddOptions<ForwardedHeadersOptions>().Configure<IOptions<ForwardedHeadersSettings>>((forwarded, settings) =>
+{
+    forwarded.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    // Se descartan los valores por defecto (loopback): solo cuenta lo configurado.
+    forwarded.KnownProxies.Clear();
+    forwarded.KnownIPNetworks.Clear();
+    foreach (var proxy in settings.Value.KnownProxies) forwarded.KnownProxies.Add(IPAddress.Parse(proxy));
+    foreach (var network in settings.Value.KnownNetworks) forwarded.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+});
+services.AddOptions<MetricsOptions>().Bind(config.GetSection(MetricsOptions.Section))
+    .Validate(o => !o.Enabled || o.Port is > 0 and <= 65535, "Metrics:Port debe ser un puerto válido (1-65535).")
+    .Validate(o => !o.Enabled || !o.PublicPorts.Contains(o.Port),
+        "Metrics:Port no puede ser un puerto público de la API (Metrics:PublicPorts, por defecto 8080): /metrics debe servirse solo por un puerto interno.")
+    .ValidateOnStart();
 services.AddOptions<RedisOptions>().Bind(config.GetSection(RedisOptions.Section))
     .Validate(o => !string.IsNullOrWhiteSpace(o.ConnectionString), "Redis:ConnectionString es obligatoria.")
     .ValidateOnStart();
@@ -96,6 +122,7 @@ services.AddSingleton(sp =>
 services.AddSingleton<VoiceState>();
 services.AddSingleton<VoiceEventPublisher>();
 services.AddSingleton<VoiceCleanupService>();
+services.AddSingleton<VoiceModerationService>();
 services.AddSingleton<VoiceWebhookHandler>();
 services.AddSingleton<VoiceReconciliationService>();
 services.AddHostedService(sp => sp.GetRequiredService<VoiceReconciliationService>());
@@ -206,6 +233,20 @@ services.AddRateLimiter(limiter =>
     };
 });
 
+// Métricas (opcionales). Solo meters integrados de .NET/ASP.NET Core: sin etiquetas por usuario ni IP, y la ruta es la
+// plantilla (http.route), no la URL con valores. Se exponen por el puerto interno (ver más abajo). La activación se lee
+// al resolver el proveedor (no aquí): así también vale la configuración añadida por las pruebas. Con Metrics:Enabled
+// en false el proveedor no escucha ningún meter ni tiene exportador.
+services.AddOpenTelemetry().WithMetrics(_ => { });
+services.ConfigureOpenTelemetryMeterProvider((sp, m) =>
+{
+    if (!sp.GetRequiredService<IOptions<MetricsOptions>>().Value.Enabled) return;
+    m.AddMeter("Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel",
+            "Microsoft.AspNetCore.Http.Connections", "Microsoft.AspNetCore.RateLimiting",
+            "Microsoft.AspNetCore.Routing", "Microsoft.AspNetCore.Diagnostics", "System.Net.Http", "System.Runtime")
+        .AddPrometheusExporter();
+});
+
 services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.Converters.Add(new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false)));
 services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = false);
@@ -218,6 +259,17 @@ if (config.GetValue<bool>("Database:MigrateOnStartup"))
     using var scope = app.Services.CreateScope();
     await scope.ServiceProvider.GetRequiredService<NexoraDbContext>().Database.MigrateAsync();
 }
+
+// /metrics: solo en el puerto interno (Metrics:Port). Por el puerto público (el que proxifica Caddy) no existe: 404.
+// Va antes de la autenticación y del limitador, que no deben aplicarse al scraping.
+var metrics = app.Services.GetRequiredService<IOptions<MetricsOptions>>().Value;
+if (metrics.Enabled)
+    app.UseOpenTelemetryPrometheusScrapingEndpoint(context =>
+        context.Request.Path == "/metrics" && context.Connection.LocalPort == metrics.Port);
+
+// Antes de la autenticación y del limitador: ambos usan la IP del cliente.
+if (config.GetValue<bool>($"{ForwardedHeadersSettings.Section}:Enabled"))
+    app.UseForwardedHeaders();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
@@ -241,6 +293,7 @@ AttachmentEndpoints.Map(app);
 ReadStateEndpoints.Map(app);
 VoiceEndpoints.Map(app);
 VoiceWebhookEndpoint.Map(app);
+ModerationEndpoints.Map(app);
 app.MapHub<ChatHub>("/hubs/chat");
 
 app.Run();

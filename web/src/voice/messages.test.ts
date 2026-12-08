@@ -18,7 +18,10 @@ describe("mensajes de voz", () => {
 
   it("explica cada motivo de desconexión", () => {
     expect(disconnectText(DisconnectReason.DUPLICATE_IDENTITY)).toMatch(/otra pestaña/);
-    expect(disconnectText(DisconnectReason.PARTICIPANT_REMOVED)).toMatch(/sacado/);
+    expect(disconnectText(DisconnectReason.PARTICIPANT_REMOVED)).toMatch(/moderador te ha desconectado/);
+    // Vale tanto si te desconectan como si te expulsan o vetan: no promete que se pueda volver a entrar.
+    expect(disconnectText(DisconnectReason.PARTICIPANT_REMOVED)).not.toMatch(/Puedes volver a entrar\.$/);
+    expect(disconnectText(DisconnectReason.PARTICIPANT_REMOVED)).toMatch(/expulsado o vetado, ya no tienes acceso/);
     expect(disconnectText(DisconnectReason.ROOM_DELETED)).toMatch(/borrado/);
     expect(disconnectText(DisconnectReason.ROOM_CLOSED)).toMatch(/cerrado/);
     expect(disconnectText(DisconnectReason.SERVER_SHUTDOWN)).toMatch(/reiniciando/);

@@ -10,6 +10,7 @@ import { NameDialog } from "../components/Dialogs";
 import { useLoad } from "../hooks";
 import { RealtimeProvider, useRealtime, useRealtimeEvent } from "../realtime/RealtimeContext";
 import { VoicePanel } from "../voice/VoicePanel";
+import { UpdateNotice } from "../desktop/UpdateNotice";
 import { VoiceProvider } from "../voice/VoiceContext";
 import { ServersContext, type ServersValue } from "./ServersContext";
 
@@ -79,9 +80,11 @@ function Shell() {
     setNotice(text(server.name));
   };
   useRealtimeEvent("ServerDeleted", ({ serverId }) => leave(serverId, (name) => `Se ha borrado el servidor «${name}».`));
-  useRealtimeEvent("MemberLeft", ({ serverId, userId }) => {
-    // La API solo envía este evento al propio usuario cuando lo expulsan.
-    if (userId === user?.id) leave(serverId, (name) => `Te han expulsado del servidor «${name}».`);
+  useRealtimeEvent("MemberLeft", ({ serverId, userId, banned }) => {
+    // La API solo envía este evento al propio usuario cuando lo expulsan (o lo vetan).
+    if (userId === user?.id) {
+      leave(serverId, (name) => (banned ? `Te han vetado de este servidor («${name}»).` : `Te han expulsado del servidor «${name}».`));
+    }
   });
   useRealtimeEvent("MemberRoleChanged", ({ serverId, userId, role }) => {
     const server = serversRef.find((s) => s.id === serverId);
@@ -119,6 +122,7 @@ function Shell() {
                 <Alert message={logoutError} />
               </div>
             </nav>
+            <UpdateNotice />
             {status === "reconnecting" && <p className="connection-status" role="status">Reconectando…</p>}
             {notice && (
               <div className="notice" role="status">

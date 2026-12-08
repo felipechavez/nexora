@@ -1,0 +1,165 @@
+# Caddy de producción (imagen livekit/caddyl4: Caddy con el módulo layer4). Ver infra/PRODUCCION.md.
+# Dominios por variable de entorno (las define el compose desde infra/.env).
+{
+	# El 443 público lo atiende layer4 y reparte por SNI: el dominio TURN va a LiveKit y el resto a este Caddy,
+	# que escucha HTTPS en el 5443 interno (no publicado).
+	https_port 5443
+	# Las redirecciones HTTP->HTTPS las hace el bloque http:// de abajo (con https_port 5443, las automáticas
+	# apuntarían al puerto 5443).
+	auto_https disable_redirects
+	# Sin HTTP/3: el 443/udp no se publica y Caddy anunciaría un puerto interno (5443) en Alt-Svc.
+	# Servidor HTTPS interno (5443): lo alimenta layer4 con PROXY protocol v2 para conservar la IP real del cliente
+	# (si no, Caddy vería 127.0.0.1 y la API limitaría a todos los clientes como si fueran uno). Solo se acepta
+	# PROXY protocol desde loopback, donde está layer4; el wrapper tls debe ir explícito y el último.
+	servers :5443 {
+		listener_wrappers {
+			proxy_protocol {
+				allow 127.0.0.1/32
+			}
+			tls
+		}
+		protocols h1 h2
+	}
+	# Servidor del puerto 80 (publicado directamente: la IP ya es la real).
+	servers :80 {
+		protocols h1
+	}
+
+	layer4 {
+		:443 {
+			@turn tls sni {$TURN_DOMAIN}
+			route @turn {
+				# Caddy termina TLS (certificado propio del dominio TURN) y LiveKit recibe TCP plano
+				# (turn.external_tls: true).
+				tls
+				proxy livekit:5349
+			}
+			route {
+				proxy {
+					# Hacia Caddy HTTP sí se envía PROXY protocol; hacia LiveKit (arriba) no: no lo entiende.
+					proxy_protocol v2
+					upstream 127.0.0.1:5443
+				}
+			}
+		}
+	}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
+
+http:// {
+	redir https://{host}{uri} permanent
+}
+
+# Web y API en el mismo origen (como el proxy de Vite en desarrollo): la cookie de refresh y SignalR no necesitan CORS.
+{$APP_DOMAIN} {
+	import security_headers
+	encode zstd gzip
+
+	# CSP del cliente web (sin unsafe-inline ni unsafe-eval: el build solo emite un script y una hoja de estilos externos,
+	# y la interfaz no usa estilos en línea). Lista de lo que permite y por qué (detalle en infra/PRODUCCION.md):
+	# - connect-src: la API y SignalR (mismo origen; wss explícito por los navegadores que no lo cubren con 'self'),
+	#   LiveKit (wss de señalización y https para /rtc/v1/validate) y MinIO (PUT de las subidas prefirmadas).
+	# - img-src: las imágenes adjuntas se cargan desde MinIO (URL prefirmadas). Sin blob: ni data: (no se usan).
+	# - Audio y vídeo de la sala son MediaStream (srcObject), que la CSP no controla: media-src cae en default-src.
+	# - worker-src 'self': el worker del cifrado E2E de LiveKit es un archivo del build (/assets/...), del mismo origen; no
+	#   usa wasm ni eval. blob: se conserva por si livekit-client crea otros workers desde blob:.
+	# Todo en una sola línea: un salto de línea dentro del valor rompería la cabecera.
+	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss://{$APP_DOMAIN} wss://{$LIVEKIT_DOMAIN} https://{$LIVEKIT_DOMAIN} https://{$S3_DOMAIN}; img-src 'self' https://{$S3_DOMAIN}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+	# Solo micrófono, pantalla compartida y cámara para el propio origen; el resto de funciones sensibles, desactivadas.
+	header Permissions-Policy "microphone=(self), display-capture=(self), camera=(self), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=(), midi=(), accelerometer=(), gyroscope=(), magnetometer=(), clipboard-read=()"
+
+	# El webhook de LiveKit solo lo llama LiveKit por la red interna de Docker (http://api:8080).
+	@webhook path /api/livekit/webhook /api/livekit/webhook/*
+	handle @webhook {
+		respond 404
+	}
+
+	# Las métricas de la API (Prometheus) se sirven solo por un puerto interno al que Caddy no apunta. Sin esta regla,
+	# /metrics caería en la alternativa SPA de abajo y devolvería el index.html con 200: se responde 404 explícito.
+	@metrics path /metrics /metrics/*
+	handle @metrics {
+		respond 404
+	}
+
+	# API, hub de SignalR (WebSocket, lo gestiona reverse_proxy) y /health.
+	@backend path /api/* /hubs/* /health
+	handle @backend {
+		reverse_proxy api:8080
+	}
+
+	# Releases de la app de escritorio (auto-update de Tauri): latest.json y los instaladores firmados, desde un directorio del
+	# host montado de solo lectura en /srv/desktop (NEXORA_DESKTOP_DIR; ver infra/PRODUCCION.md). Va antes de la alternativa
+	# SPA y es un `handle` propio: lo que no exista aquí da 404 (nunca el index.html) y no hay listado de directorio (sin
+	# `browse`). latest.json no se cachea (el updater debe ver siempre la última versión); los instaladores llevan la versión
+	# en el nombre y no cambian: caché larga, y solo si existen (un 404 no se cachea).
+	@desktop path /desktop /desktop/*
+	handle @desktop {
+		# Sin quitar el prefijo: /desktop/x se sirve de /srv/desktop/x (el montaje del compose) y los matchers ven la ruta real.
+		root * /srv
+		header /desktop/latest.json Cache-Control "no-cache"
+		@release {
+			file {path}
+			not path /desktop/latest.json
+			not path_regexp /\.
+		}
+		header @release Cache-Control "public, max-age=31536000, immutable"
+		file_server {
+			hide .*
+		}
+	}
+
+	# Cliente web: archivos estáticos del build, con la SPA como alternativa.
+	handle {
+		root * /srv/web
+
+		# Los archivos con hash no tienen alternativa SPA: si no existen, 404 (y el immutable solo a los que existen).
+		handle /assets/* {
+			@found file {path}
+			header @found Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+
+		handle {
+			header Cache-Control "no-cache"
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
+
+# Señalización de LiveKit (WebSocket). Solo /rtc: la API de administración (/twirp) no se expone.
+{$LIVEKIT_DOMAIN} {
+	import security_headers
+
+	@rtc path /rtc /rtc/*
+	handle @rtc {
+		reverse_proxy livekit:7880
+	}
+	handle {
+		respond 404
+	}
+}
+
+# Almacenamiento: URL prefirmadas de MinIO que usa el navegador. Se conserva la cabecera Host (la firma la incluye).
+# El CORS lo aplica MinIO (MINIO_API_CORS_ALLOW_ORIGIN): Caddy no añade cabeceras CORS. No se expone la consola.
+{$S3_DOMAIN} {
+	import security_headers
+
+	@unsupported not method GET HEAD PUT OPTIONS
+	respond @unsupported 405
+
+	reverse_proxy minio:9000
+}
+
+# Dominio TURN/TLS: solo existe para que Caddy obtenga su certificado. El tráfico TURN no llega aquí.
+{$TURN_DOMAIN} {
+	respond 404
+}

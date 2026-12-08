@@ -1,0 +1,16 @@
+{
+  "name": "nexora-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Cliente de escritorio de Nexora (Tauri v2): la ventana carga la web remota y Rust aporta lo nativo.",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "node scripts/build.mjs",
+    "tauri": "tauri",
+    "release:manifest": "node scripts/release-manifest.mjs",
+    "test:scripts": "node --test scripts/*.test.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

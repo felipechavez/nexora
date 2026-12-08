@@ -2,7 +2,7 @@ import { ApiError } from "./errors";
 import { request } from "./http";
 import { setAccessToken } from "./session";
 import type {
-  AuthResponse, Channel, ChannelType, DownloadTarget, Invite, Member, Message, MessagePage, Role, Server, UnreadCount, UploadTarget, VoiceChannelSnapshot, VoiceGrant,
+  AuthResponse, Ban, Channel, ChannelType, DownloadTarget, Invite, Member, Message, MessagePage, ModerationPage, Role, Server, UnreadCount, UploadTarget, VoiceChannelSnapshot, VoiceGrant,
 } from "./types";
 
 function startSession(auth: AuthResponse): AuthResponse {
@@ -50,10 +50,11 @@ export const serversApi = {
 
 export const channelsApi = {
   list: (serverId: string) => request<Channel[]>(`/api/servers/${serverId}/channels`),
-  create: (serverId: string, name: string, type: ChannelType) =>
-    request<Channel>(`/api/servers/${serverId}/channels`, { method: "POST", body: { name, type } }),
-  rename: (serverId: string, channelId: string, name: string) =>
-    request<Channel>(`/api/servers/${serverId}/channels/${channelId}`, { method: "PATCH", body: { name } }),
+  create: (serverId: string, name: string, type: ChannelType, e2ee?: boolean) =>
+    request<Channel>(`/api/servers/${serverId}/channels`, { method: "POST", body: e2ee === undefined ? { name, type } : { name, type, e2ee } }),
+  /** `e2ee` solo se envía en canales de voz; cambiarlo desconecta a quienes estén dentro. */
+  rename: (serverId: string, channelId: string, name: string, e2ee?: boolean) =>
+    request<Channel>(`/api/servers/${serverId}/channels/${channelId}`, { method: "PATCH", body: e2ee === undefined ? { name } : { name, e2ee } }),
   remove: (serverId: string, channelId: string) =>
     request<void>(`/api/servers/${serverId}/channels/${channelId}`, { method: "DELETE" }),
 };
@@ -65,6 +66,26 @@ export const membersApi = {
   kick: (serverId: string, userId: string) =>
     request<void>(`/api/servers/${serverId}/members/${userId}`, { method: "DELETE" }),
   leave: (serverId: string) => request<void>(`/api/servers/${serverId}/members/me`, { method: "DELETE" }),
+};
+
+export const bansApi = {
+  list: (serverId: string) => request<Ban[]>(`/api/servers/${serverId}/bans`),
+  /** Veta (y expulsa si es miembro). Idempotente. */
+  ban: (serverId: string, userId: string) => request<void>(`/api/servers/${serverId}/bans/${userId}`, { method: "PUT" }),
+  unban: (serverId: string, userId: string) => request<void>(`/api/servers/${serverId}/bans/${userId}`, { method: "DELETE" }),
+};
+
+export const moderationApi = {
+  log: (serverId: string, before?: string, limit = 50) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (before) query.set("before", before);
+    return request<ModerationPage>(`/api/servers/${serverId}/moderation-log?${query}`);
+  },
+  /** Silencio de servidor (persistente); quitarlo restaura el micrófono. */
+  mute: (serverId: string, userId: string) => request<void>(`/api/servers/${serverId}/voice/mutes/${userId}`, { method: "PUT" }),
+  unmute: (serverId: string, userId: string) => request<void>(`/api/servers/${serverId}/voice/mutes/${userId}`, { method: "DELETE" }),
+  disconnect: (serverId: string, userId: string) => request<void>(`/api/servers/${serverId}/voice/${userId}/disconnect`, { method: "POST" }),
+  stopScreen: (serverId: string, userId: string) => request<void>(`/api/servers/${serverId}/voice/${userId}/stop-screen`, { method: "POST" }),
 };
 
 export const invitesApi = {

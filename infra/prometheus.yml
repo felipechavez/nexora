@@ -1,0 +1,17 @@
+# Prometheus de producción (perfil "observabilidad" de docker-compose.prod.yml). Solo accesible por la red interna.
+# Ver infra/PRODUCCION.md. Los targets usan los nombres de servicio del compose.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # API: puerto interno de métricas (Metrics__Port), no el 8080 que proxifica Caddy.
+  - job_name: api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:9464"]
+  # LiveKit: prometheus_port de livekit.prod.yaml.
+  - job_name: livekit
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["livekit:6789"]

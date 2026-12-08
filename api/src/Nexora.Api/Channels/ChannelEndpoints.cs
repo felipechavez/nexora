@@ -8,9 +8,9 @@ using Nexora.Api.Voice;
 
 namespace Nexora.Api.Channels;
 
-public sealed record CreateChannelRequest(string? Name, ChannelType? Type, int? Position);
-public sealed record UpdateChannelRequest(string? Name, int? Position);
-public sealed record ChannelResponse(Guid Id, Guid ServerId, string Name, ChannelType Type, int Position);
+public sealed record CreateChannelRequest(string? Name, ChannelType? Type, int? Position, bool? E2ee = null);
+public sealed record UpdateChannelRequest(string? Name, int? Position, bool? E2ee = null);
+public sealed record ChannelResponse(Guid Id, Guid ServerId, string Name, ChannelType Type, int Position, bool E2ee = false);
 
 public static class ChannelEndpoints
 {
@@ -25,7 +25,7 @@ public static class ChannelEndpoints
         group.MapDelete("/{channelId:guid}", Delete);
     }
 
-    private static ChannelResponse ToResponse(Channel c) => new(c.Id, c.ServerId, c.Name, c.Type, c.Position);
+    private static ChannelResponse ToResponse(Channel c) => new(c.Id, c.ServerId, c.Name, c.Type, c.Position, c.E2ee);
 
     private static async Task<IResult> List(
         Guid serverId, NexoraDbContext db, System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
@@ -51,6 +51,8 @@ public static class ChannelEndpoints
             errors.Add("type", "El tipo debe ser Text o Voice.");
         if (request.Position is < 0 or > MaxPosition)
             errors.Add("position", $"La posición debe estar entre 0 y {MaxPosition}.");
+        if (request.E2ee == true && request.Type != ChannelType.Voice)
+            errors.Add("e2ee", "El cifrado de extremo a extremo solo se aplica a canales de voz.");
         if (errors.Any) return errors.ToResult();
 
         var position = request.Position ??
@@ -58,7 +60,7 @@ public static class ChannelEndpoints
         var channel = new Channel
         {
             Id = Guid.NewGuid(), ServerId = serverId, Name = name, Type = request.Type!.Value,
-            Position = Math.Min(position, MaxPosition), CreatedAt = time.GetUtcNow(),
+            Position = Math.Min(position, MaxPosition), E2ee = request.E2ee == true, CreatedAt = time.GetUtcNow(),
         };
         db.Channels.Add(channel);
         await db.SaveChangesAsync(ct);
@@ -68,7 +70,7 @@ public static class ChannelEndpoints
 
     private static async Task<IResult> Update(
         Guid serverId, Guid channelId, UpdateChannelRequest request, NexoraDbContext db, RealtimeNotifier notifier,
-        System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
+        VoiceCleanupService voice, TimeProvider time, System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
     {
         var (_, error) = await ServerAccess.RequireAsync(db, serverId, principal, ServerRole.Admin, ct);
         if (error is not null) return error;
@@ -83,10 +85,26 @@ public static class ChannelEndpoints
         var channel = await db.Channels.FirstOrDefaultAsync(c => c.Id == channelId && c.ServerId == serverId, ct);
         if (channel is null) return ApiResults.NotFound("El canal no existe.");
 
+        if (request.E2ee is not null && channel.Type != ChannelType.Voice)
+        {
+            errors.Add("e2ee", "El cifrado de extremo a extremo solo se aplica a canales de voz.");
+            return errors.ToResult();
+        }
+
         if (name is not null) channel.Name = name;
         if (request.Position is not null) channel.Position = request.Position.Value;
+        // Cambiar el modo con gente dentro la dejaría con medios sin cifrar (o sin poder descifrar): se cierra la sala
+        // (outbox en la misma transacción) y vuelven a entrar con el modo correcto.
+        VoiceCleanup? cleanup = null;
+        if (request.E2ee is { } e2ee && e2ee != channel.E2ee)
+        {
+            channel.E2ee = e2ee;
+            cleanup = VoiceCleanup.DeleteRoom(serverId, channelId, time, force: true);
+            db.VoiceCleanups.Add(cleanup);
+        }
         await db.SaveChangesAsync(ct);
         await notifier.PublishAsync(serverId, ChatEvents.ChannelUpdated, new ChannelEvent(serverId, ToResponse(channel)));
+        if (cleanup is not null) await voice.TryNowAsync([cleanup]);
         return Results.Ok(ToResponse(channel));
     }
 

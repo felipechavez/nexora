@@ -174,6 +174,7 @@ button.notify { width: 100%; margin-top: 1rem; font-size: 0.8rem; }
   position: fixed; top: 0.75rem; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; gap: 0.75rem;
   align-items: center; padding: 0.5rem 0.75rem; background: var(--bg-3); border: 1px solid var(--border); border-radius: 8px;
 }
+.notice.update-notice { top: 3.5rem; }
 
 /* Chat */
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -251,6 +252,14 @@ button.channel.active { color: var(--text); }
 .voice-participants .avatar.small { width: 1.4rem; height: 1.4rem; font-size: 0.7rem; box-shadow: 0 0 0 2px transparent; }
 .voice-participants .avatar.speaking { box-shadow: 0 0 0 2px var(--ok); }
 .voice-icon { flex: none; color: var(--danger-text); }
+.server-muted { display: inline-flex; flex: none; }
+.voice-participants li { flex-wrap: wrap; }
+.voice-mod, .member-mod { display: flex; flex-wrap: wrap; gap: 0.25rem; flex: 1 1 100%; }
+.member-mod { flex-basis: auto; }
+.voice-mod button.icon, .member-mod button.icon { font-size: 0.75rem; }
+.moderation-log li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; padding: 0.45rem 0; border-top: 1px solid var(--border); }
+.moderation-log .meta, .member-table .meta { font-size: 0.8rem; }
+.moderation-log + button { margin-top: 0.75rem; }
 /* La llamada es una barra en el flujo de la columna principal: el contenido (canales, chat) se encoge y nunca queda tapado. */
 .voice-panel {
   flex: none; max-height: 45vh; overflow-y: auto; padding: 0.5rem 0.75rem; background: var(--bg-0);
@@ -263,6 +272,8 @@ button.channel.active { color: var(--text); }
 .voice-status[data-status="connecting"], .voice-status[data-status="reconnecting"] { color: var(--muted); }
 .voice-where { flex: 1 1 8rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; }
 .voice-notice { font-size: 0.8rem; color: var(--muted); }
+.voice-ptt { flex: 1 1 100%; margin: 0; font-size: 0.8rem; color: var(--muted); }
+.voice-ptt[data-transmitting="true"] { color: var(--ok); font-weight: 600; }
 .voice-controls { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .voice-controls button { padding: 0.35rem 0.75rem; min-height: 2rem; font-size: 0.85rem; }
 .voice-controls button[aria-pressed="true"] { background: var(--danger); color: #fff; }
@@ -283,3 +294,9 @@ button.channel.active { color: var(--text); }
   .sidebar { max-height: 40vh; }
   .channel-actions { opacity: 1; }
 }
+
+/* Cifrado de extremo a extremo */
+.e2ee-lock, .e2ee-warning { display: inline-flex; vertical-align: middle; margin-left: 0.25rem; }
+.e2ee-lock { color: var(--muted); }
+.e2ee-warning { color: var(--danger-text); }
+.field-check label { display: flex; align-items: flex-start; gap: 0.4rem; }

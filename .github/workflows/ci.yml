@@ -1,0 +1,123 @@
+# Integración continua: compila y prueba api/, web/ y desktop/ (Rust), pasa los escáneres de seguridad y construye las imágenes.
+#
+# Las pruebas e2e de Playwright (web/e2e) NO entran aquí: necesitan el stack completo (API, PostgreSQL, Redis, MinIO y
+# LiveKit con docker compose) y un Chromium con micrófono falso. Se ejecutan en local (ver README).
+#
+# Las acciones van fijadas por SHA de commit (la etiqueta de versión está en el comentario). Para actualizar una:
+# git ls-remote --tags https://github.com/<acción>.git
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Una ejecución nueva de la misma rama o PR cancela la anterior.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (.NET)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build api/Nexora.slnx
+      # Las pruebas usan Testcontainers (PostgreSQL, Redis, MinIO y LiveKit): los runners de ubuntu-latest traen Docker.
+      - run: dotnet test api/Nexora.slnx --no-build
+
+  web:
+    name: Web (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm run lint
+      - run: npm test
+
+  desktop:
+    name: Escritorio (Tauri, Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop/src-tauri
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # El runner ya trae Rust y MSVC; solo se asegura de que estén clippy y rustfmt. NEXORA_APP_URL queda por defecto
+      # (desarrollo): el instalador no se construye aquí.
+      # Node 22 explícito (mismo SHA que el job web) para `node --test` con globs.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: rustup component add clippy rustfmt
+      # Caché de Cargo (dependencias descargadas y compiladas): la clave cambia con Cargo.lock; si no hay coincidencia exacta,
+      # se parte de la última caché del sistema (cargo recompila solo lo que cambió).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            desktop/src-tauri/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      # Script que genera latest.json del auto-update (solo Node, sin dependencias).
+      - run: node --test ../scripts/*.test.mjs
+
+  seguridad:
+    name: Seguridad y hooks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: node .githooks/scan-leaks.mjs --all
+      - run: node --test .githooks/tests/hooks.test.mjs
+
+  imagenes:
+    name: Imágenes Docker (sin publicar)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: API
+        run: docker build -f api/Dockerfile api
+      # Contexto: la raíz del repositorio (el .dockerignore asociado deja pasar solo web/ e infra/Caddyfile).
+      - name: Caddy y cliente web
+        run: docker build -f infra/caddy.Dockerfile .

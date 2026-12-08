@@ -5,6 +5,7 @@ using Nexora.Api.Auth;
 using Nexora.Api.Channels;
 using Nexora.Api.Invites;
 using Nexora.Api.Messages;
+using Nexora.Api.Moderation;
 using Nexora.Api.Servers;
 using Nexora.Api.Voice;
 
@@ -25,6 +26,9 @@ public class NexoraDbContext(DbContextOptions<NexoraDbContext> options)
     public DbSet<ChannelReadState> ChannelReadStates => Set<ChannelReadState>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<ObjectDeletion> ObjectDeletions => Set<ObjectDeletion>();
+    public DbSet<ServerBan> ServerBans => Set<ServerBan>();
+    public DbSet<VoiceMute> VoiceMutes => Set<VoiceMute>();
+    public DbSet<ModerationAction> ModerationActions => Set<ModerationAction>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -68,6 +72,7 @@ public class NexoraDbContext(DbContextOptions<NexoraDbContext> options)
         {
             e.Property(c => c.Name).HasMaxLength(100).IsRequired();
             e.Property(c => c.Type).HasConversion<string>().HasMaxLength(16);
+            e.Property(c => c.E2ee).HasDefaultValue(false);
             e.HasOne<Server>().WithMany().HasForeignKey(c => c.ServerId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(c => new { c.ServerId, c.Position });
         });
@@ -124,6 +129,31 @@ public class NexoraDbContext(DbContextOptions<NexoraDbContext> options)
             e.HasKey(d => d.ObjectKey);
             e.Property(d => d.ObjectKey).HasMaxLength(200);
             e.HasIndex(d => d.CreatedAt);
+        });
+
+        builder.Entity<ServerBan>(e =>
+        {
+            e.HasKey(b => new { b.ServerId, b.UserId });
+            e.HasOne<Server>().WithMany().HasForeignKey(b => b.ServerId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(b => b.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(b => b.BannedById).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<VoiceMute>(e =>
+        {
+            e.HasKey(m => new { m.ServerId, m.UserId });
+            e.HasOne<Server>().WithMany().HasForeignKey(m => m.ServerId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(m => m.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(m => m.MutedById).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<ModerationAction>(e =>
+        {
+            e.Property(a => a.Action).HasConversion<string>().HasMaxLength(24);
+            e.HasOne<Server>().WithMany().HasForeignKey(a => a.ServerId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(a => a.ActorId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<User>().WithMany().HasForeignKey(a => a.TargetUserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(a => new { a.ServerId, a.Id }); // el Id es un UUID v7: el orden por Id es el cronológico
         });
 
         builder.Entity<RefreshToken>(e =>

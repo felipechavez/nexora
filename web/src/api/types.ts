@@ -26,6 +26,8 @@ export interface Channel {
   name: string;
   type: ChannelType;
   position: number;
+  /** Solo canales de voz: los medios se cifran con una contraseña compartida que el servidor no conoce. */
+  e2ee: boolean;
 }
 
 export interface Member {
@@ -102,6 +104,8 @@ export interface VoiceParticipant {
   selfDeaf: boolean;
   /** Transmite pantalla en la sala (para marcarlo en el listado de canales). */
   screenSharing: boolean;
+  /** Un moderador le ha quitado el micrófono (silencio de servidor, persistente). */
+  serverMuted: boolean;
 }
 
 /** Estado de un canal de voz (GET /voice y evento VoiceStateChanged). `version` solo crece. */
@@ -115,6 +119,35 @@ export interface VoiceGrant {
   url: string;
   token: string;
   room: string;
+  /** Modo de cifrado del canal en el momento de emitir el token. */
+  e2ee: boolean;
+}
+
+export interface Ban {
+  userId: string;
+  displayName: string;
+  createdAt: string;
+}
+
+export type ModerationAction =
+  | "Kick" | "Ban" | "Unban" | "DeleteMessage" | "VoiceMute" | "VoiceUnmute" | "VoiceDisconnect" | "VoiceStopScreen";
+
+/** Entrada del registro de moderación: solo IDs y nombres, nunca el contenido de un mensaje. */
+export interface ModerationEntry {
+  id: string;
+  action: ModerationAction;
+  actorId: string;
+  actorName: string;
+  targetUserId: string | null;
+  targetName: string | null;
+  messageId: string | null;
+  channelId: string | null;
+  createdAt: string;
+}
+
+export interface ModerationPage {
+  items: ModerationEntry[];
+  hasMore: boolean;
 }
 
 const RANK: Record<Role, number> = { Member: 0, Admin: 1, Owner: 2 };

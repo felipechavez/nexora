@@ -109,9 +109,9 @@ public sealed class RealtimeNotifier(
     /// <summary>
     /// El usuario deja el servidor (expulsión o abandono): sus conexiones salen del grupo de inmediato, y solo después
     /// se difunde MemberLeft al resto. Un expulsado recibe además su propio MemberLeft directamente, para que su UI
-    /// lo sepa; quien abandona no lo recibe.
+    /// lo sepa (con <paramref name="banned"/> si es un veto); quien abandona no lo recibe.
     /// </summary>
-    public async Task MemberLeftAsync(Guid serverId, Guid userId, bool notifyUser)
+    public async Task MemberLeftAsync(Guid serverId, Guid userId, bool notifyUser, bool banned = false)
     {
         try
         {
@@ -120,8 +120,9 @@ public sealed class RealtimeNotifier(
 
             var payload = new MemberLeftEvent(serverId, userId);
             await BoundedAsync(hub.Clients.Group(GroupName(serverId)).SendAsync(ChatEvents.MemberLeft, payload));
+            // Solo el afectado sabe que es un veto (el grupo recibe banned=false).
             if (notifyUser && connections.Length > 0)
-                await BoundedAsync(hub.Clients.Clients(connections).SendAsync(ChatEvents.MemberLeft, payload));
+                await BoundedAsync(hub.Clients.Clients(connections).SendAsync(ChatEvents.MemberLeft, payload with { Banned = banned }));
         }
         catch (Exception ex)
         {

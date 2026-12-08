@@ -1,5 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { readApi } from "../api/client";
+import { channelsApi, readApi } from "../api/client";
+import { isDesktop, notify } from "../desktop";
+import { ChannelNames, messageNotification, wantsNotification } from "../desktop/notify";
+import { desktopSettings, useDesktopSettings } from "../desktop/settingsStore";
 import type { Server } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { useRealtime, useRealtimeEvent } from "../realtime/RealtimeContext";
@@ -24,6 +27,7 @@ interface UnreadValue {
 
 const UnreadContext = createContext<UnreadValue | null>(null);
 const REFRESH_DEBOUNCE_MS = 1500;
+const channelNames = new ChannelNames((serverId) => channelsApi.list(serverId));
 
 function currentPermission(): NotificationPermissionState {
   return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
@@ -46,6 +50,16 @@ export function UnreadProvider({ servers, children }: { servers: Server[]; child
     touches.set(channelId, { read: false, created: false, ...touches.get(channelId), [kind]: true });
   }, []);
   const baseTitle = useRef(document.title);
+  const desktop = useDesktopSettings();
+  const desktopRef = useRef(desktop);
+  useEffect(() => {
+    desktopRef.current = desktop;
+  });
+  useEffect(() => {
+    void desktopSettings.load();
+  }, []);
+  // Al cerrar sesión (o cambiar de cuenta) se descartan los nombres de canal en caché.
+  useEffect(() => () => channelNames.clear(), [userId]);
 
   const refreshServer = useCallback((serverId: string) => {
     const now = Date.now();
@@ -76,6 +90,17 @@ export function UnreadProvider({ servers, children }: { servers: Server[]; child
     setUnread((state) => applyMessageCreated(state, serverId, message, { userId, viewing: viewingRef.current }));
     if (message.author.id !== userId) touch(serverId, message.channelId, "created");
     const mentioned = message.mentions.includes(userId) && message.author.id !== userId;
+    if (isDesktop()) {
+      // Escritorio: notificación nativa si la ventana no tiene el foco (oculta en la bandeja, minimizada o detrás de otra).
+      const settings = desktopRef.current;
+      if (settings && message.author.id !== userId && !document.hasFocus() && wantsNotification(settings, mentioned)) {
+        void channelNames.name(serverId, message.channelId).then((channelName) => {
+          const text = messageNotification(settings, { authorName: message.author.displayName, channelName, mentioned });
+          if (text) return notify(text.title, text.body);
+        }).catch(() => undefined);
+      }
+      return;
+    }
     if (mentioned && document.hidden && currentPermission() === "granted") {
       try {
         // Sin el texto del mensaje y sin sonido.

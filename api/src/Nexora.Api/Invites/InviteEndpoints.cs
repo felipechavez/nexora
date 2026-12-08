@@ -114,6 +114,10 @@ public static class InviteEndpoints
         if (await db.Members.AnyAsync(m => m.ServerId == serverId && m.UserId == userId, ct))
             return await ServerResultAsync(db, serverId.Value, userId, ct);
 
+        // Veto: se rechaza ANTES de consumir el uso de la invitación.
+        if (await db.ServerBans.AnyAsync(b => b.ServerId == serverId && b.UserId == userId, ct))
+            return ApiResults.Forbidden("No puedes unirte a este servidor.");
+
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (await ConsumeAsync(db, code, now, ct) is null)
         {

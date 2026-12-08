@@ -6,7 +6,8 @@ using StackExchange.Redis;
 
 namespace Nexora.Api.Voice;
 
-public sealed record VoiceParticipant(Guid UserId, string DisplayName, bool SelfMute, bool SelfDeaf, bool ScreenSharing);
+/// <summary><c>ServerMuted</c>: un moderador le ha silenciado el micrófono en este servidor (persistente: viene de la tabla VoiceMutes).</summary>
+public sealed record VoiceParticipant(Guid UserId, string DisplayName, bool SelfMute, bool SelfDeaf, bool ScreenSharing, bool ServerMuted = false);
 
 /// <summary>Estado de una sala. <c>Version</c> crece con cada cambio (y nunca retrocede, aunque Redis pierda la clave).</summary>
 public sealed record VoiceApplyResult(bool Changed, long Version, IReadOnlyList<VoiceParticipant> Participants);
@@ -14,7 +15,7 @@ public sealed record VoiceApplyResult(bool Changed, long Version, IReadOnlyList<
 /// <summary>
 /// Estado de voz en Redis, válido con varias instancias:
 /// <list type="bullet">
-/// <item><c>{prefix}:voice:room:{channelId}</c>: hash userId → JSON {n: nombre, m: selfMute, d: selfDeaf, j: entrada (ms), s: sid de LiveKit, h: transmite pantalla, t: sid de la pista de pantalla}.</item>
+/// <item><c>{prefix}:voice:room:{channelId}</c>: hash userId → JSON {n: nombre, m: selfMute, d: selfDeaf, j: entrada (ms), s: sid de LiveKit, h: transmite pantalla, t: sid de la pista de pantalla, v: silenciado por un moderador}.</item>
 /// <item><c>{prefix}:voice:rooms</c>: canales con algún participante (los que reconcilia el servicio periódico).</item>
 /// <item><c>{prefix}:voice:ver:{channelId}</c>: versión del estado del canal (milisegundos de Redis, o el anterior + 1).</item>
 /// <item><c>{prefix}:voice:issued:{userId}</c>: canal del último token emitido al usuario (solo puede estar en uno).</item>
@@ -73,6 +74,17 @@ public sealed class VoiceState(IConnectionMultiplexer redis, IOptions<RedisOptio
               changed = 1
             end
           end
+        elseif op == 'smute' then
+          -- ARGV[3]: '1' silenciado por un moderador / '0' no. La BD manda: join lo trae de VoiceMutes.
+          if existing then
+            local e = cjson.decode(existing)
+            local on = ARGV[3] == '1'
+            if (e.v == true) ~= on then
+              e.v = on
+              redis.call('HSET', KEYS[1], field, cjson.encode(e))
+              changed = 1
+            end
+          end
         elseif op == 'screen' then
           -- ARGV[3]: '1' empieza / '0' termina; ARGV[4]: sid de la sesión ('' = cualquiera); ARGV[6]: sid de la pista;
           -- ARGV[7]: '1' = fuerza (reconciliación: LiveKit es la verdad).
@@ -115,7 +127,7 @@ public sealed class VoiceState(IConnectionMultiplexer redis, IOptions<RedisOptio
         return {changed, version, redis.call('HGETALL', KEYS[1])}
         """;
 
-    private sealed record Doc(string N, bool M, bool D, long J, string S, bool H = false, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? T = null);
+    private sealed record Doc(string N, bool M, bool D, long J, string S, bool H = false, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? T = null, bool V = false);
 
     private static readonly JsonSerializerOptions DocOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -141,16 +153,22 @@ public sealed class VoiceState(IConnectionMultiplexer redis, IOptions<RedisOptio
             {
                 var doc = JsonSerializer.Deserialize<Doc>(value, DocOptions);
                 if (doc is null) continue;
-                list.Add((doc.J, new VoiceParticipant(userId, doc.N, doc.M, doc.D, doc.H)));
+                list.Add((doc.J, new VoiceParticipant(userId, doc.N, doc.M, doc.D, doc.H, doc.V)));
             }
             catch (JsonException) { /* una entrada ilegible no debe romper el estado del canal */ }
         }
         return [.. list.OrderBy(x => x.Joined).ThenBy(x => x.Participant.UserId).Select(x => x.Participant)];
     }
 
-    public Task<VoiceApplyResult> JoinAsync(Guid channelId, Guid userId, string displayName, string sid, long joinedAtMs) =>
+    /// <summary><paramref name="serverMuted"/>: si el usuario tiene un silencio de servidor (tabla VoiceMutes), para que no se pierda al reconectar.</summary>
+    public Task<VoiceApplyResult> JoinAsync(
+        Guid channelId, Guid userId, string displayName, string sid, long joinedAtMs, bool serverMuted = false) =>
         ApplyAsync("join", channelId, userId,
-            JsonSerializer.Serialize(new Doc(displayName, false, false, joinedAtMs, sid), DocOptions), sid);
+            JsonSerializer.Serialize(new Doc(displayName, false, false, joinedAtMs, sid, V: serverMuted), DocOptions), sid);
+
+    /// <summary>Refleja el silencio de servidor en el estado visible (solo si el usuario está en la sala).</summary>
+    public Task<VoiceApplyResult> SetServerMutedAsync(Guid channelId, Guid userId, bool muted) =>
+        ApplyAsync("smute", channelId, userId, muted ? "1" : "0");
 
     /// <summary>Quita al usuario. Con sid solo si es la misma sesión; sin sid, siempre.</summary>
     public Task<VoiceApplyResult> LeaveAsync(Guid channelId, Guid userId, string? sid) =>

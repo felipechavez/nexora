@@ -9,7 +9,8 @@ using Nexora.Api.Servers;
 namespace Nexora.Api.Voice;
 
 /// <summary>Datos de conexión para el navegador. El secreto de LiveKit nunca sale de la API.</summary>
-public sealed record VoiceTokenResponse(string Url, string Token, string Room);
+/// <param name="E2ee">Modo del canal en este instante (booleano público, nunca la contraseña): el cliente aborta si no es el que esperaba.</param>
+public sealed record VoiceTokenResponse(string Url, string Token, string Room, bool E2ee = false);
 public sealed record VoiceChannelState(Guid ChannelId, long Version, IReadOnlyList<VoiceParticipant> Participants);
 public sealed record SelfVoiceStateRequest(bool? SelfMute, bool? SelfDeaf);
 
@@ -69,6 +70,10 @@ public static class VoiceEndpoints
             logger.LogWarning(ex, "No se pudo comprobar el estado de voz del usuario {UserId}.", userId);
         }
 
+        // Con silencio de servidor, el token no permite publicar micrófono (sí escuchar y, si quiere, compartir pantalla).
+        var serverMuted = await db.VoiceMutes.AsNoTracking().AnyAsync(m => m.ServerId == serverId && m.UserId == userId, ct);
+        List<string> sources = serverMuted ? ["screen_share", "screen_share_audio"] : ["microphone", "screen_share", "screen_share_audio"];
+
         var room = VoiceRooms.NameOf(channelId);
         var jwt = new AccessToken(o.ApiKey, o.ApiSecret)
             .WithIdentity(userId.ToString())
@@ -81,14 +86,14 @@ public static class VoiceEndpoints
                 CanSubscribe = true,
                 CanPublish = true,
                 // Sin camera ni data: la cámara no existe en el producto y los datos no se usan.
-                CanPublishSources = ["microphone", "screen_share", "screen_share_audio"],
+                CanPublishSources = sources,
                 CanPublishData = false,
                 CanUpdateOwnMetadata = false,
             })
             // LiveKit aplica el máximo al crear la sala (la primera conexión la crea con esta configuración).
             .WithRoomConfig(new RoomConfiguration { MaxParticipants = (uint)Math.Max(1, o.MaxParticipantsPerRoom) })
             .ToJwt();
-        return Results.Ok(new VoiceTokenResponse(o.PublicUrl, jwt, room));
+        return Results.Ok(new VoiceTokenResponse(o.PublicUrl, jwt, room, channel.E2ee));
     }
 
     private static async Task<IResult> List(

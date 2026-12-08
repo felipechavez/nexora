@@ -45,16 +45,19 @@ test("el propietario expulsa a un miembro", async ({ nuevaSesion, request }) => 
   const invitacion = await crearInvitacion(request, propietario, servidor.id);
   const miembro = await crearUsuario(request, invitacion.code, "expulsado");
   const { page } = propietario;
+  // El registro de moderación también nombra al expulsado: la comprobación es sobre la lista de miembros.
+  const miembros = page.getByRole("region", { name: "Miembros" });
 
   await page.goto(`/servers/${servidor.id}/settings`);
-  await expect(page.getByText(miembro.cuenta.displayName)).toBeVisible();
+  await expect(miembros.getByText(miembro.cuenta.displayName)).toBeVisible();
   await page.getByRole("button", { name: `Expulsar a ${miembro.cuenta.displayName}` }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Expulsar", exact: true }).click();
 
-  await expect(page.getByText(miembro.cuenta.displayName)).toHaveCount(0);
+  await expect(miembros.getByText(miembro.cuenta.displayName)).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("heading", { name: "Miembros" })).toBeVisible();
-  await expect(page.getByText(miembro.cuenta.displayName)).toHaveCount(0);
+  await expect(page.getByTestId("moderation-entry").filter({ hasText: `expulsó a ${miembro.cuenta.displayName}` })).toBeVisible();
+  await expect(miembros.getByText(miembro.cuenta.displayName)).toHaveCount(0);
   expect(await servidoresDe(request, miembro)).toEqual([]);
 });
 

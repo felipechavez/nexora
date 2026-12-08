@@ -10,12 +10,14 @@ interface ConfirmProps {
   title: string;
   message: string;
   confirmLabel: string;
+  /** Texto del error cuando la API rechaza la acción (por defecto, el de la API). */
+  describeError?: (error: unknown) => string;
   onConfirm: () => Promise<void>;
   onClose: () => void;
 }
 
 /** Confirmación de acciones destructivas. Si la API rechaza la acción, muestra el motivo. */
-export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onClose }: ConfirmProps) {
+export function ConfirmDialog({ title, message, confirmLabel, describeError = errorText, onConfirm, onClose }: ConfirmProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,7 +28,7 @@ export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onClose
       await onConfirm();
       onClose();
     } catch (e) {
-      setError(errorText(e));
+      setError(describeError(e));
       setBusy(false);
     }
   }
@@ -51,14 +53,17 @@ interface NameDialogProps {
   /** Si se indica, muestra el selector de tipo de canal. */
   withType?: boolean;
   initialType?: ChannelType;
-  onSubmit: (name: string, type: ChannelType) => Promise<void>;
+  /** Si se indica (solo Admin+, solo canales de voz), muestra la casilla del cifrado de extremo a extremo. */
+  withE2ee?: { initial: boolean; warnOnChange?: boolean } | undefined;
+  onSubmit: (name: string, type: ChannelType, e2ee: boolean) => Promise<void>;
   onClose: () => void;
 }
 
 /** Diálogo con un nombre (y opcionalmente el tipo de canal). Muestra los errores de validación por campo. */
-export function NameDialog({ title, label, submitLabel, initialName = "", withType, initialType = "Text", onSubmit, onClose }: NameDialogProps) {
+export function NameDialog({ title, label, submitLabel, initialName = "", withType, initialType = "Text", withE2ee, onSubmit, onClose }: NameDialogProps) {
   const [name, setName] = useState(initialName);
   const [type, setType] = useState<ChannelType>(initialType);
+  const [e2ee, setE2ee] = useState(withE2ee?.initial ?? false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | Error | null>(null);
 
@@ -67,7 +72,7 @@ export function NameDialog({ title, label, submitLabel, initialName = "", withTy
     setBusy(true);
     setError(null);
     try {
-      await onSubmit(name, type);
+      await onSubmit(name, type, type === "Voice" && e2ee);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e : new Error(String(e)));
@@ -88,6 +93,21 @@ export function NameDialog({ title, label, submitLabel, initialName = "", withTy
               <option value="Voice">Voz</option>
             </select>
             {apiError?.field("type") && <p className="field-error">{apiError.field("type")}</p>}
+          </div>
+        )}
+        {withE2ee && type === "Voice" && (
+          <div className="field field-check">
+            <label htmlFor="channel-e2ee">
+              <input id="channel-e2ee" type="checkbox" checked={e2ee} onChange={(e) => setE2ee(e.target.checked)} />{" "}
+              Cifrado de extremo a extremo (los participantes necesitan una contraseña compartida)
+            </label>
+            <p className="hint">
+              La contraseña se acuerda fuera de la aplicación; el servidor no la conoce ni puede recuperarla ni comprobar que se cifre.
+            </p>
+            {withE2ee.warnOnChange && e2ee !== withE2ee.initial && (
+              <p className="hint" role="status">Al guardar, se desconectará a quienes estén ahora en el canal para que vuelvan a entrar con el modo nuevo.</p>
+            )}
+            {apiError?.field("e2ee") && <p className="field-error">{apiError.field("e2ee")}</p>}
           </div>
         )}
         {error && !apiError?.hasFieldErrors && <Alert message={error.message} />}

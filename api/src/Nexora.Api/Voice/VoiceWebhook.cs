@@ -65,7 +65,7 @@ public static class VoiceWebhookEndpoint
 /// </summary>
 public sealed class VoiceWebhookHandler(
     IServiceScopeFactory scopes, VoiceState state, VoiceEventPublisher events, VoiceCleanupService cleanup,
-    TimeProvider time, ILogger<VoiceWebhookHandler> logger)
+    VoiceModerationService moderation, TimeProvider time, ILogger<VoiceWebhookHandler> logger)
 {
     public async Task HandleAsync(WebhookEvent evt, CancellationToken ct)
     {
@@ -128,7 +128,10 @@ public sealed class VoiceWebhookHandler(
         }
 
         var joinedAt = participant.JoinedAtMs > 0 ? participant.JoinedAtMs : time.GetUtcNow().ToUnixTimeMilliseconds();
-        await PublishAsync(serverId, channelId, await state.JoinAsync(channelId, userId, displayName, participant.Sid, joinedAt));
+        // Silencio de servidor: el token pudo emitirse antes de ponerlo, así que se aplica al entrar.
+        var muted = await db.VoiceMutes.AsNoTracking().AnyAsync(m => m.ServerId == serverId && m.UserId == userId, ct);
+        await PublishAsync(serverId, channelId, await state.JoinAsync(channelId, userId, displayName, participant.Sid, joinedAt, muted));
+        if (muted) await moderation.TrySetMicrophoneAsync(channelId, userId, allowed: false);
     }
 
     private async Task EvictAsync(NexoraDbContext db, Guid serverId, Guid channelId, Guid userId, CancellationToken ct)

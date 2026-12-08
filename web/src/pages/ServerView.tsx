@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { channelsApi, membersApi } from "../api/client";
-import { hasRole, type Channel, type ChannelType, type Member } from "../api/types";
+import { hasRole, type Channel, type ChannelType, type Member, type Role } from "../api/types";
 import { ChatChannel } from "../chat/ChatChannel";
 import { useUnread } from "../chat/UnreadContext";
 import { sortMembers } from "../chat/members";
@@ -11,9 +11,12 @@ import { ConfirmDialog, NameDialog } from "../components/Dialogs";
 import { useLoad } from "../hooks";
 import { useRealtime, useRealtimeEvent } from "../realtime/RealtimeContext";
 import { useAuth } from "../auth/AuthContext";
+import { MemberModerationDialog, type MemberModerationAction } from "../moderation/MemberModerationDialog";
+import { canModerate } from "../moderation/permissions";
 import { useVoice } from "../voice/VoiceContext";
-import { VoiceParticipants } from "../voice/VoiceParticipants";
+import { VoiceParticipants, type VoiceModeration } from "../voice/VoiceParticipants";
 import { StreamStage } from "../voice/StreamStage";
+import { LockIcon } from "../voice/icons";
 import { participantsOf } from "../voice/state";
 import { ROLE_LABEL } from "./labels";
 import { useServers } from "./ServersContext";
@@ -23,7 +26,7 @@ type Dialog =
   | { kind: "rename"; channel: Channel }
   | { kind: "delete"; channel: Channel };
 
-function ChannelRow({ channel, serverName, selected, joined, unread, mentions, canManage, onJoin, onRename, onDelete }: {
+function ChannelRow({ channel, serverName, selected, joined, unread, mentions, canManage, moderation, onJoin, onRename, onDelete }: {
   channel: Channel;
   serverName: string;
   selected: boolean;
@@ -32,6 +35,7 @@ function ChannelRow({ channel, serverName, selected, joined, unread, mentions, c
   unread: number;
   mentions: number;
   canManage: boolean;
+  moderation?: VoiceModeration;
   onJoin: () => void;
   onRename: () => void;
   onDelete: () => void;
@@ -41,7 +45,7 @@ function ChannelRow({ channel, serverName, selected, joined, unread, mentions, c
   return (
     <li className="channel-row">
       {voice ? (
-        <VoiceChannelButton channel={channel} serverName={serverName} joined={joined} onJoin={onJoin} prefix={prefix} />
+        <VoiceChannelButton channel={channel} serverName={serverName} joined={joined} onJoin={onJoin} prefix={prefix} moderation={moderation} />
       ) : (
         <Link
           className={`channel${selected ? " active" : ""}${unread > 0 ? " unread" : ""}`}
@@ -64,7 +68,7 @@ function ChannelRow({ channel, serverName, selected, joined, unread, mentions, c
 }
 
 /** Canal de voz: un clic entra; debajo, quién está dentro (también si tú no lo estás). */
-function VoiceChannelButton({ channel, serverName, joined, onJoin, prefix }: { channel: Channel; serverName: string; joined: boolean; onJoin: () => void; prefix: string }) {
+function VoiceChannelButton({ channel, serverName, joined, onJoin, prefix, moderation }: { channel: Channel; serverName: string; joined: boolean; onJoin: () => void; prefix: string; moderation?: VoiceModeration }) {
   const { user } = useAuth();
   const { states, session, watchFrom } = useVoice();
   const speaking = useMemo(() => new Set(session?.channelId === channel.id ? session.speaking : []), [session, channel.id]);
@@ -72,15 +76,17 @@ function VoiceChannelButton({ channel, serverName, joined, onJoin, prefix }: { c
     <div className="voice-channel">
       <button type="button" className={`channel voice${joined ? " active" : ""}`} aria-current={joined ? "true" : undefined} onClick={onJoin}>
         <span className="channel-prefix" aria-hidden="true">{prefix}</span> <span className="visually-hidden">Canal de voz </span>{channel.name}
+        {channel.e2ee && <LockIcon label="Cifrado de extremo a extremo (hace falta la contraseña del canal)" />}
       </button>
-      <VoiceParticipants channelName={channel.name} participants={participantsOf(states, channel.id)} speaking={speaking} currentUserId={user?.id}
-        onWatch={(userId) => watchFrom({ serverId: channel.serverId, serverName, channelId: channel.id, channelName: channel.name }, userId)}
+      <VoiceParticipants channelName={channel.name} participants={participantsOf(states, channel.id)} speaking={speaking} currentUserId={user?.id} moderation={moderation}
+        encryption={session?.channelId === channel.id && session.e2ee ? session.encryption : undefined}
+        onWatch={(userId) => watchFrom({ serverId: channel.serverId, serverName, channelId: channel.id, channelName: channel.name, e2ee: channel.e2ee }, userId)}
       />
     </div>
   );
 }
 
-function MemberList({ members }: { members: Member[] }) {
+function MemberList({ members, actor, onAction }: { members: Member[]; actor: { id: string | undefined; role: Role }; onAction: (action: MemberModerationAction) => void }) {
   return (
     <ul className="members">
       {sortMembers(members).map((m) => (
@@ -89,6 +95,12 @@ function MemberList({ members }: { members: Member[] }) {
           <span className="member-name">{m.displayName}</span>
           <span className={`presence ${m.online ? "online" : "offline"}`} role="img" aria-label={m.online ? "En línea" : "Desconectado"} title={m.online ? "En línea" : "Desconectado"} />
           <span className={`role role-${m.role.toLowerCase()}`}>{ROLE_LABEL[m.role]}</span>
+          {canModerate(actor, { id: m.userId, role: m.role }) && (
+            <span className="member-mod" role="group" aria-label={`Moderar a ${m.displayName}`}>
+              <button type="button" className="icon" aria-label={`Expulsar a ${m.displayName}`} onClick={() => onAction({ kind: "kick", member: m })}>Expulsar</button>
+              <button type="button" className="icon" aria-label={`Vetar a ${m.displayName}`} onClick={() => onAction({ kind: "ban", member: m })}>Vetar</button>
+            </span>
+          )}
         </li>
       ))}
     </ul>
@@ -104,6 +116,8 @@ export function ServerView() {
   const navigate = useNavigate();
   const server = servers.find((s) => s.id === serverId);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [memberAction, setMemberAction] = useState<MemberModerationAction | null>(null);
+  const { user } = useAuth();
   const channels = useLoad(() => channelsApi.list(serverId), `channels:${serverId}`);
   const members = useLoad(() => membersApi.list(serverId), `members:${serverId}`);
 
@@ -161,6 +175,9 @@ export function ServerView() {
   if (!server) return <Navigate to="/" replace />;
 
   const canManage = hasRole(server.role, "Admin");
+  const actor = { id: user?.id, role: server.role };
+  const roles = new Map(knownMembers.map((m) => [m.userId, m.role]));
+  const moderation: VoiceModeration | undefined = canManage ? { serverId, actor, roleOf: (userId) => roles.get(userId) } : undefined;
   const all = channels.data ?? [];
   const text = all.filter((c) => c.type === "Text");
   const voice = all.filter((c) => c.type === "Voice");
@@ -201,7 +218,8 @@ export function ServerView() {
                     unread={unread[serverId]?.[channel.id]?.unread ?? 0}
                     mentions={unread[serverId]?.[channel.id]?.mentions ?? 0}
                     canManage={canManage}
-                    onJoin={() => voiceChat.join({ serverId, serverName: server.name, channelId: channel.id, channelName: channel.name })}
+                    moderation={moderation}
+                    onJoin={() => voiceChat.join({ serverId, serverName: server.name, channelId: channel.id, channelName: channel.name, e2ee: channel.e2ee })}
                     onRename={() => setDialog({ kind: "rename", channel })}
                     onDelete={() => setDialog({ kind: "delete", channel })}
                   />
@@ -249,19 +267,28 @@ export function ServerView() {
       <aside className="members-panel" aria-label="Miembros">
         <h2>Miembros{members.data ? ` (${members.data.length})` : ""}</h2>
         <Alert message={members.error?.message} />
-        {members.data && <MemberList members={members.data} />}
+        {members.data && <MemberList members={members.data} actor={actor} onAction={setMemberAction} />}
       </aside>
 
+      {memberAction && (
+        <MemberModerationDialog
+          serverId={serverId}
+          action={memberAction}
+          onClose={() => setMemberAction(null)}
+          onDone={({ member }) => members.setData((previous) => (previous ?? []).filter((m) => m.userId !== member.userId))}
+        />
+      )}
       {dialog?.kind === "create" && (
         <NameDialog
           title="Crear canal"
           label="Nombre del canal"
           submitLabel="Crear"
           withType
+          withE2ee={{ initial: false }}
           initialType={dialog.type}
           onClose={() => setDialog(null)}
-          onSubmit={async (name, type) => {
-            const created = await channelsApi.create(serverId, name, type);
+          onSubmit={async (name, type, e2ee) => {
+            const created = await channelsApi.create(serverId, name, type, type === "Voice" ? e2ee : undefined);
             // El evento ChannelCreated puede llegar antes que esta respuesta: no se duplica.
             channels.setData((previous) => ((previous ?? []).some((c) => c.id === created.id) ? previous : [...(previous ?? []), created]));
           }}
@@ -273,9 +300,11 @@ export function ServerView() {
           label="Nuevo nombre"
           submitLabel="Guardar"
           initialName={dialog.channel.name}
+          initialType={dialog.channel.type}
+          withE2ee={dialog.channel.type === "Voice" ? { initial: dialog.channel.e2ee, warnOnChange: true } : undefined}
           onClose={() => setDialog(null)}
-          onSubmit={async (name) => {
-            const updated = await channelsApi.rename(serverId, dialog.channel.id, name);
+          onSubmit={async (name, _type, e2ee) => {
+            const updated = await channelsApi.rename(serverId, dialog.channel.id, name, dialog.channel.type === "Voice" ? e2ee : undefined);
             channels.setData((previous) => (previous ?? []).map((c) => (c.id === updated.id ? updated : c)));
           }}
         />

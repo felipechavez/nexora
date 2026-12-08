@@ -3,6 +3,13 @@ import { Alert } from "../components/Alert";
 import type { VoiceStatus } from "./controller";
 import { supportsOutputSelection } from "./devices";
 import { SCREEN_UNSUPPORTED_TEXT, supportsScreenShare } from "./screen";
+import { useAuth } from "../auth/AuthContext";
+import { useDesktopSettings } from "../desktop/settingsStore";
+import { shortcutLabel } from "../desktop/shortcut";
+import { SERVER_MUTED_TEXT } from "./messages";
+import { decryptFailureText } from "./e2ee";
+import { LockIcon } from "./icons";
+import { participantsOf } from "./state";
 import { useVoice } from "./VoiceContext";
 
 const STATUS_TEXT: Record<VoiceStatus, string> = {
@@ -14,15 +21,26 @@ const STATUS_TEXT: Record<VoiceStatus, string> = {
 
 /** Panel de la llamada: canal y servidor, estado de la conexión, silencio, ensordecido, salida y dispositivos. */
 export function VoicePanel() {
-  const { session, leave, retry, toggleMute, toggleDeafen, toggleScreenShare, openStage, startAudio, setDevice } = useVoice();
+  const { session, states, leave, retry, changePassword, toggleMute, toggleDeafen, toggleScreenShare, openStage, startAudio, setDevice } = useVoice();
+  const { user } = useAuth();
+  const desktop = useDesktopSettings();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   if (!session) return null;
 
   const active = session.status !== "disconnected";
+  // El aviso de LiveKit manda; el estado de voz del servidor lo confirma para quien aún no lo ha recibido.
+  const serverMuted = participantsOf(states, session.channelId).some((p) => p.userId === user?.id && p.serverMuted);
+  const micBlocked = session.micBlocked || serverMuted;
   const outputSelectable = supportsOutputSelection();
   const canShare = supportsScreenShare();
   const streamCount = session.streams.length;
+  const nameOf = (userId: string) => participantsOf(states, session.channelId).find((p) => p.userId === userId)?.displayName ?? "otro participante";
+  const namesWith = (status: string, others = false) =>
+    Object.entries(session.encryption).filter(([id, st]) => st === status && (!others || id !== user?.id)).map(([id]) => nameOf(id));
+  const undecryptable = active ? namesWith("failed") : [];
+  // La propia conexión nunca queda en «plain» (no se publica sin cifrar), pero se excluye por si acaso.
+  const unencrypted = active ? namesWith("plain", true) : [];
 
   return (
     <section className="voice-panel" aria-label="Conexión de voz">
@@ -30,10 +48,31 @@ export function VoicePanel() {
       <p className="voice-where" title={`${session.channelName} · ${session.serverName}`}>
         <span className="visually-hidden">Canal de voz </span>
         <strong>{session.channelName}</strong> · {session.serverName}
+        {session.e2ee && <> <LockIcon label="Cifrado de extremo a extremo" /></>}
       </p>
+      {session.e2ee && active && <p className="hint" data-testid="e2ee-status">Cifrado de extremo a extremo con la contraseña del canal.</p>}
+      {undecryptable.map((name) => (
+        <p key={name} className="voice-notice" role="alert" data-testid="decrypt-warning">{decryptFailureText(name)}</p>
+      ))}
+      {undecryptable.length > 0 && (
+        <p className="voice-notice">
+          <button type="button" className="secondary" onClick={changePassword}>Reintroducir contraseña</button>
+        </p>
+      )}
+      {unencrypted.map((name) => (
+        <p key={name} className="voice-notice" role="status" data-testid="plain-warning">{name} emite sin cifrar: se ignora.</p>
+      ))}
       <Alert message={session.error} />
-      {session.notice && <p className="voice-notice" role="status">{session.notice}</p>}
+      {micBlocked && active && <p className="voice-notice" role="status" data-testid="server-muted-notice">{SERVER_MUTED_TEXT}</p>}
+      {session.notice && session.notice !== SERVER_MUTED_TEXT && <p className="voice-notice" role="status">{session.notice}</p>}
       {session.screenNotice && <p className="voice-notice" role="status" data-testid="screen-notice">{session.screenNotice}</p>}
+      {active && session.pushToTalk && !micBlocked && (
+        <p className="voice-ptt" role="status" data-testid="ptt-indicator" data-transmitting={session.transmitting}>
+          {session.transmitting
+            ? "Transmitiendo"
+            : `Push-to-talk: mantén ${desktop ? shortcutLabel(desktop.pttShortcut) : "el atajo"} para hablar`}
+        </p>
+      )}
       {active && !canShare && <p className="voice-notice">{SCREEN_UNSUPPORTED_TEXT}</p>}
       {session.audioBlocked && active && (
         <p className="voice-notice">
@@ -48,7 +87,8 @@ export function VoicePanel() {
             type="button"
             className="secondary"
             aria-pressed={session.listenOnly ? undefined : session.muted || session.deafened}
-            disabled={session.status === "connecting"}
+            disabled={session.status === "connecting" || micBlocked}
+            title={micBlocked ? SERVER_MUTED_TEXT : undefined}
             onClick={toggleMute}
           >
             {session.listenOnly ? "Activar micrófono" : "Silenciar"}
@@ -61,7 +101,8 @@ export function VoicePanel() {
               type="button"
               className="secondary"
               aria-pressed={session.screenSharing}
-              disabled={session.status !== "connected" || session.screenPending}
+              disabled={session.status !== "connected" || session.screenPending || (!session.screenAllowed && !session.screenSharing)}
+              title={!session.screenAllowed ? "Un moderador ha detenido tu pantalla: podrás volver a compartir al entrar de nuevo a la sala." : undefined}
               onClick={toggleScreenShare}
             >
               {session.screenSharing ? "Dejar de compartir" : "Compartir pantalla"}

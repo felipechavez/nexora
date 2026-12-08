@@ -64,6 +64,8 @@ class FakeRoom extends EventEmitter {
   localParticipant = {
     identity: "yo",
     name: "Yo",
+    /** Permisos de publicación que dio LiveKit; undefined = sin restricciones conocidas. */
+    permissions: undefined as { canPublish?: boolean; canPublishSources?: number[] } | undefined,
     setScreenShareEnabled: async (on: boolean, capture?: unknown, publish?: unknown) => {
       this.screenCalls.push([on, capture, publish]);
       if (on) {
@@ -123,7 +125,7 @@ const B: VoiceTarget = { serverId: "s1", serverName: "Servidor", channelId: "cb"
 function setup(configure?: (room: FakeRoom, index: number) => void) {
   const rooms: FakeRoom[] = [];
   const api = {
-    token: vi.fn(async () => ({ url: "ws://livekit.invalid", token: "prueba", room: "r" })),
+    token: vi.fn(async () => ({ url: "ws://livekit.invalid", token: "prueba", room: "r", e2ee: false })),
     setMine: vi.fn<(serverId: string, selfMute: boolean, selfDeaf: boolean) => Promise<void>>(async () => undefined),
   };
   const controller = new VoiceController(api, () => {
@@ -221,14 +223,14 @@ describe("VoiceController: entrada y cambio de canal", () => {
   });
 
   it("un token que llega tarde de un canal anterior no crea sala", async () => {
-    const slow = deferred<{ url: string; token: string; room: string }>();
+    const slow = deferred<{ url: string; token: string; room: string; e2ee: boolean }>();
     const { controller, api, rooms } = start();
     api.token.mockImplementationOnce(() => slow.promise);
 
     const first = controller.join(A);
     await vi.waitFor(() => expect(api.token).toHaveBeenCalledTimes(1));
     await controller.join(B);
-    slow.resolve({ url: "ws://livekit.invalid", token: "tarde", room: "r" });
+    slow.resolve({ url: "ws://livekit.invalid", token: "tarde", room: "r", e2ee: false });
     await first;
 
     expect(rooms).toHaveLength(1);
@@ -696,5 +698,257 @@ describe("VoiceController: pantalla compartida", () => {
       gate.resolve();
       await joining;
     });
+  });
+});
+
+describe("VoiceController: moderación", () => {
+  const MIC = 2;
+  const SCREEN = 3;
+  const SCREEN_AUDIO = 4;
+  const connected = async (configure?: (room: FakeRoom) => void) => {
+    const s = start((room) => configure?.(room));
+    await s.controller.join(A);
+    return { ...s, room: s.rooms[0]! };
+  };
+  const setPermissions = (room: FakeRoom, sources: number[]) => {
+    const previous = room.localParticipant.permissions;
+    room.localParticipant.permissions = { canPublish: true, canPublishSources: sources };
+    room.emit(RoomEvent.ParticipantPermissionsChanged, previous, room.localParticipant);
+  };
+
+  it("un silencio de servidor en vivo deja el micro bloqueado, silenciado y sin intentar publicar", async () => {
+    const { controller, room, api } = await connected();
+    expect(room.micEnabled).toBe(true);
+
+    setPermissions(room, [SCREEN, SCREEN_AUDIO]);
+    await vi.waitFor(() => expect(room.micEnabled).toBe(false));
+    expect(controller.getSnapshot()).toMatchObject({ micBlocked: true, muted: true, notice: expect.stringMatching(/moderador te ha silenciado/) });
+    await vi.waitFor(() => expect(api.setMine).toHaveBeenLastCalledWith("s1", true, false));
+
+    // Pulsar silenciar no intenta abrir el micrófono.
+    room.micCalls.length = 0;
+    controller.toggleMute();
+    await vi.waitFor(() => expect(controller.getSnapshot()?.micBlocked).toBe(true));
+    await Promise.resolve();
+    expect(room.micCalls).toEqual([]);
+    expect(room.micEnabled).toBe(false);
+  });
+
+  it("al quitar el silencio de servidor el micro se puede volver a activar sin reconectar", async () => {
+    const { controller, room } = await connected();
+    setPermissions(room, [SCREEN, SCREEN_AUDIO]);
+    await vi.waitFor(() => expect(controller.getSnapshot()?.micBlocked).toBe(true));
+
+    setPermissions(room, [MIC, SCREEN, SCREEN_AUDIO]);
+    expect(controller.getSnapshot()).toMatchObject({ micBlocked: false, muted: true, notice: null });
+    expect(room.micEnabled).toBe(false);
+    controller.toggleMute();
+    await vi.waitFor(() => expect(room.micEnabled).toBe(true));
+    expect(controller.getSnapshot()).toMatchObject({ muted: false, micBlocked: false });
+    expect(room.connects).toBe(1);
+  });
+
+  it("un token sin permiso de micrófono entra silenciado y no abre el micrófono", async () => {
+    const { controller, room } = await connected((r) => {
+      r.localParticipant.permissions = { canPublish: true, canPublishSources: [SCREEN, SCREEN_AUDIO] };
+    });
+    expect(controller.getSnapshot()).toMatchObject({ status: "connected", micBlocked: true, muted: true, listenOnly: false });
+    expect(room.micCalls).not.toContain(true);
+    expect(room.micEnabled).toBe(false);
+  });
+
+  it("los permisos ajenos o sin cambios relevantes no tocan nada", async () => {
+    const { controller, room } = await connected();
+    room.emit(RoomEvent.ParticipantPermissionsChanged, undefined, { identity: "otro" });
+    room.localParticipant.permissions = { canPublish: true, canPublishSources: [MIC, SCREEN, SCREEN_AUDIO] };
+    room.emit(RoomEvent.ParticipantPermissionsChanged, undefined, room.localParticipant);
+    expect(controller.getSnapshot()).toMatchObject({ micBlocked: false, screenAllowed: true, muted: false });
+  });
+
+  it("si el servidor despublica la pantalla y quita el permiso, queda «no compartiendo», con aviso y sin poder compartir", async () => {
+    const { controller, room } = await connected();
+    await controller.toggleScreenShare();
+    expect(controller.getSnapshot()?.screenSharing).toBe(true);
+    const tracks = [room.screen.video!.track!.mediaStreamTrack!, room.screen.audio!.track!.mediaStreamTrack!];
+
+    // LiveKit quita el permiso y despublica las pistas: la captura local se detiene y la interfaz lo refleja.
+    setPermissions(room, [MIC]);
+    await vi.waitFor(() => expect(controller.getSnapshot()?.screenSharing).toBe(false));
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "connected", error: null, streams: [], screenAllowed: false, screenNotice: "Un moderador ha detenido tu pantalla compartida.",
+    });
+    expect(tracks.map((t) => t.readyState)).toEqual(["ended", "ended"]);
+
+    room.screenCalls.length = 0;
+    await controller.toggleScreenShare();
+    expect(room.screenCalls).toEqual([]);
+    expect(controller.getSnapshot()?.screenSharing).toBe(false);
+  });
+
+  it("si la pista se despublica antes que el permiso, el aviso sale igualmente", async () => {
+    const { controller, room } = await connected();
+    await controller.toggleScreenShare();
+    endFromBrowser(room);
+    await vi.waitFor(() => expect(controller.getSnapshot()?.screenSharing).toBe(false));
+    expect(controller.getSnapshot()?.screenNotice).toBeNull();
+
+    setPermissions(room, [MIC]);
+    expect(controller.getSnapshot()).toMatchObject({ screenAllowed: false, screenNotice: expect.stringMatching(/moderador ha detenido/) });
+  });
+
+  it("dejar de compartir uno mismo no genera el aviso del moderador", async () => {
+    const { controller } = await connected();
+    await controller.toggleScreenShare();
+    await controller.toggleScreenShare();
+    expect(controller.getSnapshot()).toMatchObject({ screenSharing: false, screenAllowed: true, screenNotice: null });
+  });
+
+  it("si la pista se despublica con el permiso ya quitado, el aviso sale sin esperar al evento de permisos", async () => {
+    const { controller, room } = await connected();
+    await controller.toggleScreenShare();
+    room.localParticipant.permissions = { canPublish: true, canPublishSources: [MIC] };
+    endFromBrowser(room);
+    await vi.waitFor(() => expect(controller.getSnapshot()?.screenSharing).toBe(false));
+    expect(controller.getSnapshot()).toMatchObject({ screenAllowed: false, screenNotice: expect.stringMatching(/moderador ha detenido/), error: null });
+  });
+
+  it("una desconexión por un moderador informa y deja volver a entrar", async () => {
+    const { controller, room } = await connected();
+    room.emit(RoomEvent.Disconnected, DisconnectReason.PARTICIPANT_REMOVED);
+    expect(controller.getSnapshot()).toMatchObject({ status: "disconnected", canRetry: true, error: expect.stringMatching(/moderador te ha desconectado/) });
+  });
+});
+
+describe("VoiceController: push-to-talk", () => {
+  const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const ptt = async (configure?: (room: FakeRoom) => void) => {
+    const s = start((room) => configure?.(room));
+    s.controller.setPushToTalk(true);
+    await s.controller.join(A);
+    await flush();
+    return { ...s, room: s.rooms[0]! };
+  };
+
+  it("entra con el micrófono cerrado: no se abre hasta pulsar el atajo", async () => {
+    const { controller, room } = await ptt();
+    expect(room.micCalls).toEqual([]);
+    expect(room.micEnabled).toBe(false);
+    expect(controller.getSnapshot()).toMatchObject({ pushToTalk: true, transmitting: false, muted: false });
+  });
+
+  it("transmite mientras se mantiene el atajo y se silencia al soltarlo, sin avisar a la API del silencio", async () => {
+    const { controller, room, api } = await ptt();
+    controller.pushToTalk(true);
+    await vi.waitFor(() => expect(controller.getSnapshot()?.transmitting).toBe(true));
+    expect(room.micEnabled).toBe(true);
+    controller.pushToTalk(false);
+    await vi.waitFor(() => expect(controller.getSnapshot()?.transmitting).toBe(false));
+    expect(room.micEnabled).toBe(false);
+    expect(api.setMine).not.toHaveBeenCalled();
+  });
+
+  it("no transmite si estás silenciado o ensordecido", async () => {
+    const { controller, room } = await ptt();
+    controller.toggleMute();
+    await vi.waitFor(() => expect(controller.getSnapshot()?.muted).toBe(true));
+    controller.pushToTalk(true);
+    await flush();
+    expect(room.micEnabled).toBe(false);
+    expect(controller.getSnapshot()?.transmitting).toBe(false);
+    controller.pushToTalk(false);
+    controller.toggleMute();
+    await vi.waitFor(() => expect(controller.getSnapshot()?.muted).toBe(false));
+    controller.toggleDeafen();
+    await vi.waitFor(() => expect(controller.getSnapshot()?.deafened).toBe(true));
+    controller.pushToTalk(true);
+    await flush();
+    expect(room.micEnabled).toBe(false);
+  });
+
+  it("no publica si un moderador te ha silenciado en el servidor", async () => {
+    const { controller, room } = await ptt();
+    const previous = room.localParticipant.permissions;
+    room.localParticipant.permissions = { canPublish: true, canPublishSources: [3, 4] };
+    room.emit(RoomEvent.ParticipantPermissionsChanged, previous, room.localParticipant);
+    await vi.waitFor(() => expect(controller.getSnapshot()?.micBlocked).toBe(true));
+    room.micCalls.length = 0;
+    controller.pushToTalk(true);
+    await flush();
+    expect(room.micCalls).not.toContain(true);
+    expect(room.micEnabled).toBe(false);
+  });
+
+  it("al perder la conexión con el atajo pulsado se silencia, y no vuelve a transmitir sin una pulsación nueva", async () => {
+    const { controller, room } = await ptt();
+    controller.pushToTalk(true);
+    await vi.waitFor(() => expect(room.micEnabled).toBe(true));
+    room.emit(RoomEvent.Reconnecting);
+    await vi.waitFor(() => expect(room.micEnabled).toBe(false));
+    expect(controller.getSnapshot()?.transmitting).toBe(false);
+    room.emit(RoomEvent.Reconnected);
+    await flush();
+    expect(room.micEnabled).toBe(false);
+    controller.pushToTalk(true);
+    await vi.waitFor(() => expect(room.micEnabled).toBe(true));
+  });
+
+  it("una desconexión definitiva deja transmitting a false", async () => {
+    const { controller, room } = await ptt();
+    controller.pushToTalk(true);
+    await vi.waitFor(() => expect(controller.getSnapshot()?.transmitting).toBe(true));
+    room.emit(RoomEvent.Disconnected, DisconnectReason.SERVER_SHUTDOWN);
+    await vi.waitFor(() => expect(controller.getSnapshot()?.status).toBe("disconnected"));
+    expect(controller.getSnapshot()?.transmitting).toBe(false);
+  });
+
+  it("activarlo en plena llamada cierra el micrófono; desactivarlo lo devuelve a su estado normal", async () => {
+    const { controller, rooms } = start();
+    await controller.join(A);
+    const live_ = rooms[0]!;
+    expect(live_.micEnabled).toBe(true);
+    controller.setPushToTalk(true);
+    await vi.waitFor(() => expect(live_.micEnabled).toBe(false));
+    controller.setPushToTalk(false);
+    await vi.waitFor(() => expect(live_.micEnabled).toBe(true));
+    expect(controller.getSnapshot()).toMatchObject({ pushToTalk: false, transmitting: false });
+  });
+
+  it("sin micrófono, al pulsar el atajo queda solo escuchando y avisado", async () => {
+    const denied = Object.assign(new Error("x"), { name: "NotAllowedError" });
+    const { controller, room, api } = await ptt((r) => {
+      r.micEnableError = denied;
+    });
+    controller.pushToTalk(true);
+    await vi.waitFor(() => expect(controller.getSnapshot()?.listenOnly).toBe(true));
+    expect(room.micEnabled).toBe(false);
+    expect(controller.getSnapshot()).toMatchObject({ muted: true, transmitting: false });
+    await vi.waitFor(() => expect(api.setMine).toHaveBeenCalledWith("s1", true, false));
+  });
+
+  it("si no se puede silenciar al soltar, no se anuncia un silencio falso", async () => {
+    const { controller, room } = await ptt();
+    controller.pushToTalk(true);
+    await vi.waitFor(() => expect(room.micEnabled).toBe(true));
+    room.micDisableFails = true;
+    controller.pushToTalk(false);
+    await vi.waitFor(() => expect(controller.getSnapshot()?.notice).toMatch(/sigue activo/));
+    expect(controller.getSnapshot()?.transmitting).toBe(true);
+  });
+
+  it("sin modo push-to-talk el atajo no hace nada", async () => {
+    const { controller, rooms } = start();
+    await controller.join(A);
+    const room = rooms[0]!;
+    room.micCalls.length = 0;
+    controller.pushToTalk(true);
+    await flush();
+    expect(room.micCalls).toEqual([]);
+    expect(room.micEnabled).toBe(true);
+  });
+
+  it("leave devuelve una promesa que se resuelve al cerrar la sala", async () => {
+    const { controller, room } = await ptt();
+    await controller.leave();
+    expect(room.disconnect).toHaveBeenCalled();
   });
 });

@@ -50,6 +50,42 @@ public sealed class RateLimitingOptions
     public int VoiceStateWindowSeconds { get; set; } = 60;
 }
 
+/// <summary>
+/// Cabeceras X-Forwarded-For/Proto de un proxy inverso (Caddy en producción). Desactivado por defecto: sin
+/// proxy, cualquier cliente podría falsear su IP. Al activarlo solo se confía en los proxies y redes indicados.
+/// </summary>
+public sealed class ForwardedHeadersSettings
+{
+    public const string Section = "ForwardedHeaders";
+
+    public bool Enabled { get; set; }
+
+    /// <summary>IP de proxies de confianza.</summary>
+    public string[] KnownProxies { get; set; } = [];
+
+    /// <summary>Redes de confianza en notación CIDR (p. ej. la subred de Docker donde está el proxy).</summary>
+    public string[] KnownNetworks { get; set; } = [];
+}
+
+/// <summary>
+/// Métricas Prometheus en /metrics. Desactivadas por defecto. Al activarlas, el endpoint solo responde en las
+/// conexiones recibidas por <see cref="Port"/> (un puerto interno de Kestrel que no se publica ni se proxifica;
+/// hay que añadirlo a ASPNETCORE_HTTP_PORTS). Por el puerto público, /metrics da 404.
+/// </summary>
+public sealed class MetricsOptions
+{
+    public const string Section = "Metrics";
+
+    public bool Enabled { get; set; }
+    public int Port { get; set; } = 9464;
+
+    /// <summary>
+    /// Puertos públicos de la API (los que proxifica Caddy). <see cref="Port"/> no puede coincidir con ninguno: se
+    /// rechaza al arrancar para que /metrics no se sirva nunca por un puerto público por un error de configuración.
+    /// </summary>
+    public int[] PublicPorts { get; set; } = [8080];
+}
+
 public sealed class RedisOptions
 {
     public const string Section = "Redis";

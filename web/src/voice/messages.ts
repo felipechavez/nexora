@@ -25,10 +25,10 @@ export function disconnectText(reason: DisconnectReason | undefined): string {
     case DisconnectReason.DUPLICATE_IDENTITY:
       return "Esta conexión se ha cerrado porque has entrado en la voz desde otra pestaña o dispositivo.";
     case DisconnectReason.PARTICIPANT_REMOVED:
-      return "Te han sacado de la sala de voz (por ejemplo, porque te han expulsado del servidor).";
+      return "Te han sacado de la sala de voz: un moderador te ha desconectado o te han expulsado del servidor. Si solo te han desconectado, puedes volver a entrar; si te han expulsado o vetado, ya no tienes acceso.";
     case DisconnectReason.ROOM_DELETED:
     case DisconnectReason.ROOM_CLOSED:
-      return "La sala de voz se ha cerrado o el canal se ha borrado.";
+      return "La sala de voz se ha cerrado (el canal se ha borrado o se ha cambiado su cifrado).";
     case DisconnectReason.SERVER_SHUTDOWN:
       return "El servidor de voz se está reiniciando. Puedes volver a entrar en unos instantes.";
     default:
@@ -47,3 +47,6 @@ export function micErrorText(error: unknown): string {
   }
   return "No se pudo abrir el micrófono: estás en el canal solo escuchando. Pulsa «Activar micrófono» para reintentarlo.";
 }
+
+export const SERVER_MUTED_TEXT = "Un moderador te ha silenciado: no puedes usar el micrófono hasta que te quite el silencio.";
+export const SCREEN_STOPPED_BY_MOD_TEXT = "Un moderador ha detenido tu pantalla compartida.";

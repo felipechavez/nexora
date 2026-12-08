@@ -33,6 +33,7 @@ TestResults/
 # Node
 node_modules/
 dist/
+*.tsbuildinfo
 
 # Playwright (E2E del cliente web)
 test-results/
@@ -46,3 +47,9 @@ web/e2e-capturas/
 .env
 .env.*
 !.env.example
+
+# Escritorio (Tauri)
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+# Releases de escritorio del servidor (instaladores y latest.json): nunca al repositorio
+infra/desktop-releases/

@@ -93,4 +93,4 @@ public static class VoiceTestKit
         && p.GetProperty("participants").EnumerateArray().Select(x => x.GetProperty("displayName").GetString()!).SequenceEqual(names);
 }
 
-public sealed record VoiceToken(string Url, string Token, string Room);
+public sealed record VoiceToken(string Url, string Token, string Room, bool E2ee = false);

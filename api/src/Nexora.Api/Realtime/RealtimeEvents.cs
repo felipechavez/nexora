@@ -20,15 +20,17 @@ namespace Nexora.Api.Realtime;
 /// <item>ChannelCreated y ChannelUpdated: <see cref="ChannelEvent"/> {serverId, channel: ChannelResponse}.</item>
 /// <item>ChannelDeleted: <see cref="ChannelDeletedEvent"/> {serverId, channelId}.</item>
 /// <item>MemberJoined: <see cref="MemberJoinedEvent"/> {serverId, member: MemberResponse}.</item>
-/// <item>MemberLeft: <see cref="MemberLeftEvent"/> {serverId, userId}. Va al resto del grupo. Quien es expulsado
-/// recibe además el suyo directamente (es lo último que le llega de ese servidor); quien abandona, no.</item>
+/// <item>MemberLeft: <see cref="MemberLeftEvent"/> {serverId, userId, banned}. Va al resto del grupo (siempre con
+/// banned=false: quién está vetado solo lo ven los moderadores). Quien es expulsado recibe además el suyo directamente
+/// (es lo último que le llega de ese servidor), con banned=true si la expulsión es un veto; quien abandona, no.</item>
 /// <item>MemberRoleChanged: <see cref="MemberRoleChangedEvent"/> {serverId, userId, role}.</item>
 /// <item>ServerDeleted: <see cref="ServerDeletedEvent"/> {serverId}. Se envía a las conexiones de todos los miembros y después salen del grupo.</item>
 /// <item>VoiceStateChanged: <see cref="VoiceStateEvent"/> {serverId, channelId, version, participants: [{userId,
-/// displayName, selfMute, selfDeaf}]}. Estado COMPLETO del canal de voz tras el cambio (entra, sale, silencio, sala
+/// displayName, selfMute, selfDeaf, screenSharing, serverMuted}]}. Estado COMPLETO del canal de voz tras el cambio (entra, sale, silencio, sala
 /// cerrada), no un delta: es idempotente. Cada canal tiene su propia «version», que solo crece; el cliente descarta
 /// los eventos con una versión menor o igual a la que ya tiene (el estado inicial de GET /voice trae la suya).
-/// Los participantes van por orden de entrada. Lo difunden los webhooks de LiveKit y los cambios de silencio.</item>
+/// Los participantes van por orden de entrada. Lo difunden los webhooks de LiveKit y los cambios de silencio. serverMuted: un moderador le ha
+/// silenciado el micrófono en el servidor (persistente; se conserva al reconectar).</item>
 /// </list>
 /// Métodos del cliente (invocables): <c>Typing(serverId, channelId)</c>.
 /// </summary>
@@ -59,7 +61,7 @@ public sealed record PresenceEvent(Guid UserId, bool Online);
 public sealed record ChannelEvent(Guid ServerId, ChannelResponse Channel);
 public sealed record ChannelDeletedEvent(Guid ServerId, Guid ChannelId);
 public sealed record MemberJoinedEvent(Guid ServerId, MemberResponse Member);
-public sealed record MemberLeftEvent(Guid ServerId, Guid UserId);
+public sealed record MemberLeftEvent(Guid ServerId, Guid UserId, bool Banned = false);
 public sealed record MemberRoleChangedEvent(Guid ServerId, Guid UserId, ServerRole Role);
 public sealed record ServerDeletedEvent(Guid ServerId);
 public sealed record VoiceStateEvent(Guid ServerId, Guid ChannelId, long Version, IReadOnlyList<VoiceParticipant> Participants);

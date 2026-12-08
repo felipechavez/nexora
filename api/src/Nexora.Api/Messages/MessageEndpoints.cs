@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Nexora.Api.Attachments;
 using Nexora.Api.Common;
 using Nexora.Api.Data;
+using Nexora.Api.Moderation;
 using Nexora.Api.Realtime;
 using Nexora.Api.Servers;
 
@@ -211,6 +212,13 @@ public static class MessageEndpoints
                     INSERT INTO "ObjectDeletions" ("ObjectKey", "CreatedAt")
                     SELECT "ObjectKey", {now} FROM gone ON CONFLICT DO NOTHING
                     """, ct);
+                // Borrar el mensaje de otra persona es moderación: queda registrado (solo IDs, nunca el contenido).
+                if (message.AuthorId != member.UserId)
+                {
+                    ModerationSupport.Log(db, time, serverId, member.UserId, ModerationActionType.DeleteMessage,
+                        message.AuthorId, messageId, channelId);
+                    await db.SaveChangesAsync(ct);
+                }
             }
             await tx.CommitAsync(ct);
         }
