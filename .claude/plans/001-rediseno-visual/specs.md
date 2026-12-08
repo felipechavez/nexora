@@ -12,7 +12,7 @@ La paleta de `:root` en `src/styles.css` se sustituye por la del mockup, con nom
 
 - Fondos y superficies: `--bg-rail #111114`, `--bg-sidebar #18181c`, `--bg-main #1d1d22`, `--surface-1 #232329`, `--surface-2 #26262d`, `--surface-3 #2e2e36`, `--surface-4 #303038`.
 - Bordes: `--border #26262d`, `--border-strong #33333c`.
-- Texto: `--text #ececf1`, `--muted #9a9aa6`, `--dim #7c7c88`.
+- Texto: `--text #ececf1`, `--muted #9a9aa6`, `--dim #868692` (el mockup usa `#7c7c88`; se ajustó por contraste AA en T-24: 4,30:1 sobre `--bg-sidebar` no llegaba a 4,5:1).
 - Acento: `--accent #c6f36b`, `--accent-hover #e3ffb0`, `--accent-contrast #111114`.
 - Colores auxiliares del mockup: `--border-dashed #3a3a44` (borde discontinuo del «+» e inactivos), `--text-avatar-idle #c9c9d3` (texto de avatar inactivo), `--text-faint #6c6c78` (texto apagado del compositor y del botón deshabilitado), `--border-subtle #2a2a31` (bordes de cabecera e input), `--text-message #d7d7de` (texto del mensaje), `--surface-hover #2b2b33` (hover del botón de ajustes) y `--bg-segmented #151519` (fondo del control segmentado). Verificados en el mockup con grep.
 - Estados: `--danger #ff6b5e`, `--ok #6be3a4`, `--owner #f3c46b`, `--avatar #8b7bff`.
@@ -222,7 +222,14 @@ Se conservan sin cambios:
 - Test IDs: `voice-participant`, `live-badge`, `stream-video`, `e2ee-lock`, `e2ee-status`, `decrypt-warning`, `decrypt-failed`, `plain-warning`, `not-encrypted`, `server-muted`, `server-muted-notice`, `screen-notice`, `mention-badge`, `server-mention-badge`, `unread-count`, `file-input`, `moderation-entry`, `ban-item`, `update-notice`, `ptt-indicator`, `desktop-settings`.
 - Clases `.voice-status`, `.rail-user`, `.mention-me` y `[data-voice-audio]`.
 
-Único cambio permitido en las e2e: abrir el cajón de miembros mediante una ayuda `abrirMiembros(page)` en `e2e/support.ts`, usada en `chat.spec.ts` (línea 127) y `moderacion.spec.ts` (líneas 163 y 171).
+Cambios permitidos en las e2e:
+
+- Abrir el cajón de miembros mediante una ayuda `abrirMiembros(page)` en `e2e/support.ts`, usada en `chat.spec.ts` (línea 127) y `moderacion.spec.ts` (líneas 133, 163 y 171). La línea 133 (`vetar`) pulsa «Vetar a …» y no se había contado: el cajón se cierra por defecto, así que el botón no existe hasta abrirlo. No hace falta `hover()`: las acciones del cajón se ocultan solo con `opacity`, como las de las filas de canal.
+- Las aserciones de posición de los tests de diseño responsive `diseño a {360,800,1280}px` de `e2e/voz.spec.ts` y `e2e/pantalla.spec.ts`. Motivo: la tarjeta de voz de RF-05 vive dentro de la barra lateral, así que ya no está «por debajo» del compositor, de la vista de transmisiones ni de la barra de canales. Las aserciones «por debajo» (`c.y + c.height <= p.y`, `v.y + v.height <= p.y`, `lateral.y + lateral.height <= p.y`) se sustituyen por estas invariantes, con los helpers locales `solapan(a, b)` (intersección de rectángulos) y `contenida(a, b)`:
+  - la tarjeta está entera en pantalla y contenida en `complementary "Canales"`;
+  - no se solapa con el compositor (voz), con la vista de transmisiones ni con `group "Vista principal"` (pantalla);
+  - el botón «Canal de voz X», tras `scrollIntoViewIfNeeded`, tiene altura visible, está dentro de la barra lateral y la tarjeta no lo tapa.
+  Se mantienen sin cambios el resto de aserciones (desbordamiento horizontal, vídeo, controles en el viewport) y las capturas. Por debajo de 40rem el CSS compacta la barra lateral (`max-height: 55vh`, y 75vh con «Dispositivos de audio» desplegado; cuerpo con altura mínima de 8rem y tarjeta limitada a 20vh, o 40vh con los dispositivos desplegados) para que la lista de canales siga siendo alcanzable.
 
 Nota: `e2e/miembros.spec.ts:49,58` usa `region "Miembros"` y `heading "Miembros"` en la página de Ajustes (`SettingsPage.tsx:207`, `aria-labelledby="members-title"`), no en el cajón; no se ve afectada.
 
@@ -243,9 +250,10 @@ Contrato verificable (líneas de `web/` en el estado actual del código):
 | Renombrar/Borrar canal | `src/pages/ServerView.tsx:62-63` | `canales.spec.ts` |
 | «Canal de voz X» (botón de entrada) | `src/pages/ServerView.tsx:78` | `voz.spec.ts` |
 | `group "Vista principal"`, «Chat», «Transmisiones (n)» | `src/pages/ServerView.tsx:242-249` | `pantalla.spec.ts` |
-| `complementary "Miembros"` | `src/pages/ServerView.tsx:267` | `chat.spec.ts:127`, `moderacion.spec.ts:163,171` |
+| `complementary "Miembros"` | `src/pages/ServerView.tsx:267` | `chat.spec.ts:127`, `moderacion.spec.ts:133,163,171` |
 | Presencia `role=img` y «Expulsar a»/«Vetar a» | `src/pages/ServerView.tsx:96-101` | `moderacion.spec.ts` |
 | `region "Conexión de voz"` | `src/voice/VoicePanel.tsx:46` | `voz.spec.ts`, `pantalla.spec.ts`, `e2ee.spec.ts` |
+| Tarjeta de voz dentro de `complementary "Canales"` (portal al dock) | `src/voice/VoicePanel.tsx`, `src/voice/VoiceDock.tsx` | tests `diseño a …px` de `voz.spec.ts` y `pantalla.spec.ts` (invariantes de posición, ver arriba) |
 | `.voice-status` (`role=status`, `data-status`) | `src/voice/VoicePanel.tsx:47` | `voz.spec.ts` |
 | `e2ee-status` | `src/voice/VoicePanel.tsx:53` | `e2ee.spec.ts` |
 | `decrypt-warning`, `plain-warning` | `src/voice/VoicePanel.tsx:55,63` | `e2ee.spec.ts` |

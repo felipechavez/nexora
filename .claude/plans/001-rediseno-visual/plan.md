@@ -12,7 +12,7 @@ Las rutas son relativas a `web/` salvo que se indique otra cosa.
 - `VoicePanel` es global (también en Inicio y Ajustes), pero la tarjeta vive en la barra lateral, que solo existe en `ServerView`.
 - Las e2e dependen de landmarks, nombres accesibles, test IDs y algunas clases (lista en RNF-02 de [specs.md](specs.md)). Riesgo concreto: `e2e/voz.spec.ts:117,154` esperan `getByRole("img")` con `toHaveCount(0)` en la fila del participante.
 - `e2e/sesion.spec.ts:8` espera que `.rail-user` contenga el nombre visible (hoy por el texto oculto «Sesión de …»).
-- `e2e/chat.spec.ts:127` y `e2e/moderacion.spec.ts:163,171` usan `complementary "Miembros"`: con el cajón cerrado por defecto hay que abrirlo antes en esas pruebas. `e2e/miembros.spec.ts` usa `region "Miembros"` de la página de Ajustes, que no cambia.
+- `e2e/chat.spec.ts:127` y `e2e/moderacion.spec.ts:133,163,171` usan `complementary "Miembros"`: con el cajón cerrado por defecto hay que abrirlo antes en esas pruebas. `e2e/miembros.spec.ts` usa `region "Miembros"` de la página de Ajustes, que no cambia.
 - `e2e/pantalla.spec.ts:217` espera el texto «Nadie está compartiendo pantalla» en la vista de transmisiones (`StreamStage.tsx:64`): el estado vacío nuevo debe conservarlo.
 - Hoy `VoiceParticipants` devuelve `null` si no hay participantes; el texto «Sala vacía · toca para entrar» debe pintarse fuera, en `ServerView`.
 - El botón de entrada de la sala de voz (`ServerView.tsx:77-81`) es hoy hermano de `VoiceParticipants` dentro de `div.voice-channel`; el nombre accesible «Canal de voz X» sale del texto oculto `visually-hidden`.
