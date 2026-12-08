@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type Ref } from "react";
 import { attachmentsApi } from "../api/client";
 import type { Member } from "../api/types";
+import { SendIcon } from "../components/icons";
 import { errorText } from "../hooks";
 import { useRealtime } from "../realtime/RealtimeContext";
 import { formatSize, prepareUpload, uploadToStorage, UploadCancelled, validateFiles } from "./attachments";
@@ -23,7 +24,14 @@ interface Draft {
   controller: AbortController;
 }
 
+/** Lo que el padre puede hacer con el compositor. */
+export interface ComposerHandle {
+  /** Pone `text` como borrador (sin enviarlo), enfoca el campo y deja el cursor al final. */
+  fill: (text: string) => void;
+}
+
 interface Props {
+  ref?: Ref<ComposerHandle>;
   serverId: string;
   channelId: string;
   channelName: string;
@@ -33,7 +41,7 @@ interface Props {
 
 const COUNTER_FROM = 1800;
 
-export function Composer({ serverId, channelId, channelName, members, onSubmit }: Props) {
+export function Composer({ ref, serverId, channelId, channelName, members, onSubmit }: Props) {
   const { client } = useRealtime();
   const [text, setText] = useState("");
   const [picks, setPicks] = useState<MentionPick[]>([]);
@@ -60,6 +68,18 @@ export function Composer({ serverId, channelId, channelName, members, onSubmit }
       nextCaret.current = null;
     }
   });
+
+  useImperativeHandle(ref, () => ({
+    fill(value: string) {
+      nextCaret.current = value.length;
+      setText(value);
+      setPicks([]);
+      setCaret(value.length);
+      setActiveIndex(0);
+      setDismissed(true);
+      textarea.current?.focus();
+    },
+  }), []);
 
   // «Escribiendo»: como mucho un aviso cada 3 s.
   const throttle = useMemo(() => createTypingThrottle(() => client?.typing(serverId, channelId)), [client, serverId, channelId]);
@@ -232,10 +252,12 @@ export function Composer({ serverId, channelId, channelName, members, onSubmit }
             </ul>
           )}
         </div>
-        <button type="button" onClick={send} disabled={!canSend}>Enviar</button>
+        <button type="button" className="send" onClick={send} disabled={!canSend} aria-label="Enviar" title="Enviar">
+          <SendIcon />
+        </button>
       </div>
       <div className="composer-foot">
-        <span className="hint">Enter envía, Shift+Enter hace un salto de línea.</span>
+        <span className="hint">Enter envía · Shift+Enter nueva línea</span>
         {wire.length >= COUNTER_FROM && (
           <span className={tooLong ? "field-error" : "muted"} role={tooLong ? "alert" : undefined}>
             {wire.length}/{MAX_CONTENT_LENGTH}

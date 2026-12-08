@@ -87,42 +87,45 @@ export function MessageItem({ serverId, message, grouped, members, userId, canMo
   const canDelete = mine || canModerate;
   return (
     <li className={`message${grouped ? " grouped" : ""}`} data-message-id={message.id}>
-      {!grouped && (
-        <div className="message-head">
-          <span className="message-author">{message.author.displayName}</span>
-          <time dateTime={message.createdAt} className="muted">{timeLabel(message.createdAt)}</time>
-        </div>
-      )}
-      <div className="message-body">
-        {editing ? (
-          <Editor
-            message={message}
-            members={members}
-            onCancel={() => setEditing(false)}
-            onSave={async (content) => {
-              await onEdit(message, content);
-              setEditing(false);
-            }}
-          />
-        ) : (
-          <>
-            {message.content && (
-              <p className="message-text">
-                <MessageContent content={message.content} members={members} userId={userId} />
-                {message.editedAt && <span className="edited muted"> (editado)</span>}
-              </p>
-            )}
-            {message.attachments.length > 0 && (
-              <ul className="attachments">
-                {message.attachments.map((a) => (
-                  <li key={a.id}>
-                    <AttachmentView serverId={serverId} channelId={message.channelId} attachment={a} onMediaLoad={onMediaLoad} />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
+      {!grouped && <span className="message-avatar" aria-hidden="true">{message.author.displayName.charAt(0).toUpperCase()}</span>}
+      <div className="message-main">
+        {!grouped && (
+          <div className="message-head">
+            <span className="message-author">{message.author.displayName}</span>
+            <time dateTime={message.createdAt}>{timeLabel(message.createdAt)}</time>
+          </div>
         )}
+        <div className="message-body">
+          {editing ? (
+            <Editor
+              message={message}
+              members={members}
+              onCancel={() => setEditing(false)}
+              onSave={async (content) => {
+                await onEdit(message, content);
+                setEditing(false);
+              }}
+            />
+          ) : (
+            <>
+              {message.content && (
+                <p className="message-text">
+                  <MessageContent content={message.content} members={members} userId={userId} />
+                  {message.editedAt && <span className="edited muted"> (editado)</span>}
+                </p>
+              )}
+              {message.attachments.length > 0 && (
+                <ul className="attachments">
+                  {message.attachments.map((a) => (
+                    <li key={a.id}>
+                      <AttachmentView serverId={serverId} channelId={message.channelId} attachment={a} onMediaLoad={onMediaLoad} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </div>
       </div>
       {!editing && (mine || canDelete) && (
         <span className="message-actions">

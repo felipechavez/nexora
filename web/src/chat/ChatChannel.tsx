@@ -6,7 +6,7 @@ import { Alert } from "../components/Alert";
 import { ConfirmDialog } from "../components/Dialogs";
 import { errorText } from "../hooks";
 import { useRealtime, useRealtimeEvent } from "../realtime/RealtimeContext";
-import { Composer, type Outgoing } from "./Composer";
+import { Composer, type ComposerHandle, type Outgoing } from "./Composer";
 import { buildRows } from "./format";
 import { useDocumentVisible, useTypingLabel } from "./hooks";
 import { MessageItem } from "./MessageItem";
@@ -36,6 +36,8 @@ const BOTTOM_THRESHOLD_PX = 48;
 const TOP_THRESHOLD_PX = 120;
 const MARK_READ_DELAY_MS = 600;
 const MAX_RETRY_LOOKUP_PAGES = 3;
+/** Sugerencias del canal vacío: rellenan el compositor, no envían nada. */
+const SUGGESTIONS = ["¡Hola a todos!", "Presentaos aquí", "Normas del servidor"];
 
 export function ChatChannel({ serverId, channel, members, canModerate }: Props) {
   const { user } = useAuth();
@@ -57,6 +59,7 @@ export function ChatChannel({ serverId, channel, members, canModerate }: Props) 
   const [newBelow, setNewBelow] = useState(false);
 
   const scroller = useRef<HTMLDivElement>(null);
+  const composer = useRef<ComposerHandle>(null);
   const atBottomRef = useRef(true);
   const restore = useRef<{ height: number; top: number } | null>(null);
   const forceBottom = useRef(false);
@@ -256,7 +259,19 @@ export function ChatChannel({ serverId, channel, members, canModerate }: Props) 
             </div>
           )}
           {loadingOlder && <p className="muted center" role="status">Cargando mensajes anteriores…</p>}
-          {phase === "ready" && !list.hasMore && <p className="muted center">Principio de #{channel.name}</p>}
+          {phase === "ready" && !list.hasMore && (list.items.length > 0 || pending.length > 0) && <p className="chat-start">Principio de #{channel.name}</p>}
+          {phase === "ready" && !list.hasMore && list.items.length === 0 && pending.length === 0 && (
+            <div className="channel-empty">
+              <span className="channel-empty-mark" aria-hidden="true">#</span>
+              <h3 className="channel-empty-title">Aquí empieza #{channel.name}</h3>
+              <p className="channel-empty-text">Un canal limpio. Rompe el hielo y marca el tono de la conversación.</p>
+              <div className="channel-empty-actions">
+                {SUGGESTIONS.map((label) => (
+                  <button key={label} type="button" className="suggestion ghost" onClick={() => composer.current?.fill(label)}>{label}</button>
+                ))}
+              </div>
+            </div>
+          )}
           <ul>
             {rows.map((row) =>
               row.kind === "day" ? (
@@ -303,7 +318,7 @@ export function ChatChannel({ serverId, channel, members, canModerate }: Props) 
         )}
       </div>
       <div className="typing" role="status">{typingLabel ?? " "}</div>
-      <Composer serverId={serverId} channelId={channel.id} channelName={channel.name} members={members} onSubmit={submit} />
+      <Composer ref={composer} serverId={serverId} channelId={channel.id} channelName={channel.name} members={members} onSubmit={submit} />
       {deleting && (
         <ConfirmDialog
           title="Borrar mensaje"

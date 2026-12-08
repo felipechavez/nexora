@@ -2,7 +2,7 @@ import { closeSync, ftruncateSync, mkdtempSync, openSync, rmSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
-import { crearCanal, crearInvitacion, crearServidor, expect, sufijo, test, type Sesion, type Usuario } from "./support";
+import { abrirMiembros, crearCanal, crearInvitacion, crearServidor, expect, sufijo, test, type Sesion, type Usuario } from "./support";
 
 // Dos usuarios en dos contextos de navegador sobre un servidor desechable con dos canales de texto.
 
@@ -124,6 +124,7 @@ test("«escribiendo…» aparece en el otro usuario y desaparece al enviar", asy
 
 test("presencia: el otro usuario aparece en línea y pasa a desconectado al cerrar", async ({ nuevaSesion, request }) => {
   const { a, b } = await escenario(nuevaSesion, request);
+  await abrirMiembros(a.page);
   const miembros = a.page.getByRole("complementary", { name: "Miembros" });
   const fila = miembros.getByRole("listitem").filter({ hasText: b.cuenta.displayName });
   await expect(fila.getByRole("img", { name: "En línea" })).toBeVisible();

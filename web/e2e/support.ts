@@ -208,6 +208,14 @@ export async function registrarPorUi(page: Page, cuenta: Cuenta, inviteCode: str
   await page.getByRole("navigation", { name: "Servidores" }).waitFor();
 }
 
+/** Abre el cajón de miembros si está cerrado (recuerda su estado en localStorage); si ya está abierto, no hace nada. */
+export async function abrirMiembros(page: Page): Promise<void> {
+  const boton = page.getByRole("button", { name: /^(Mostrar|Ocultar) miembros/ });
+  await boton.waitFor();
+  if ((await boton.getAttribute("aria-expanded")) !== "true") await boton.click();
+  await page.getByRole("complementary", { name: "Miembros" }).waitFor();
+}
+
 /**
  * Fixtures: `nuevaSesion()` crea un usuario por la API en un contexto de navegador propio (la cookie de refresh queda en
  * ese contexto) y abre la aplicación con la sesión restaurada. Así cada prueba hace un registro y ningún login.

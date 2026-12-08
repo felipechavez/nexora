@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ScreenIcon } from "../components/icons";
 import { supportsFullscreen } from "./screen";
 import { useVoice } from "./VoiceContext";
 
@@ -60,9 +61,13 @@ export function StreamStage() {
           </div>
         </div>
       ) : (
-        <p className="placeholder stage-empty">
-          {streams.length === 0 ? "Nadie está compartiendo pantalla ahora mismo." : "Elige una transmisión para verla."}
-        </p>
+        <div className="channel-empty stage-empty">
+          <span className="channel-empty-mark" aria-hidden="true"><ScreenIcon size={30} /></span>
+          <h3 className="channel-empty-title">
+            {streams.length === 0 ? "Nadie está compartiendo pantalla ahora mismo." : "Elige una transmisión para verla."}
+          </h3>
+          {streams.length === 0 && <p className="channel-empty-text">Cuando alguien comparta pantalla en una sala de voz, aparecerá aquí.</p>}
+        </div>
       )}
 
       {streams.length > 0 && (

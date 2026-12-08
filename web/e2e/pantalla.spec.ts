@@ -356,8 +356,15 @@ test("ensordecer silencia también el audio de la pantalla", async ({ nuevaSesio
   await expect.poll(todosSilenciados).toBe(true);
 });
 
+type Caja = { x: number; y: number; width: number; height: number };
+/** Intersección de rectángulos (los que solo se tocan por el borde no solapan). */
+const solapan = (a: Caja, b: Caja) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+/** `a` está entero dentro de `b` (con un píxel de margen). */
+const contenida = (a: Caja, b: Caja, margen = 1) =>
+  a.x >= b.x - margen && a.y >= b.y - margen && a.x + a.width <= b.x + b.width + margen && a.y + a.height <= b.y + b.height + margen;
+
 for (const [ancho, alto] of [[360, 740], [800, 600], [1280, 720]] as const) {
-  test(`diseño a ${ancho}px: la vista de transmisiones, el panel y los canales no se solapan`, async ({ nuevaSesion, request }, testInfo) => {
+  test(`diseño a ${ancho}px: la vista de transmisiones, la tarjeta de voz de la barra lateral y los canales no se solapan`, async ({ nuevaSesion, request }, testInfo) => {
     const { canal, miembros: [a, b] } = await escenario(nuevaSesion, request, 2);
     await instrumentar(a!.page);
     await animar(a!.page);
@@ -381,10 +388,11 @@ for (const [ancho, alto] of [[360, 740], [800, 600], [1280, 720]] as const) {
     const lateral = await caja(barra(page));
     const cabecera = await caja(page.getByRole("group", { name: "Vista principal" }));
 
-    // El panel de voz está entero en pantalla y la vista no lo tapa.
+    // La tarjeta de voz está entera en pantalla, dentro de la barra lateral, y ni la vista ni el selector de vista la tapan.
     expect(p.y + p.height).toBeLessThanOrEqual(alto + margen);
-    expect(v.y + v.height).toBeLessThanOrEqual(p.y + margen);
-    expect(lateral.y + lateral.height).toBeLessThanOrEqual(p.y + margen);
+    expect(contenida(p, lateral)).toBe(true);
+    expect(solapan(p, v)).toBe(false);
+    expect(solapan(p, cabecera)).toBe(false);
     // Nada se sale por los lados.
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(v.x + v.width).toBeLessThanOrEqual(ancho + margen);
@@ -394,13 +402,18 @@ for (const [ancho, alto] of [[360, 740], [800, 600], [1280, 720]] as const) {
     expect(vid.width).toBeGreaterThan(0);
     expect(vid.height).toBeGreaterThan(0);
     expect(vid.x + vid.width).toBeLessThanOrEqual(v.x + v.width + margen);
-    // Los controles de la llamada siguen a la vista y el panel no se solapa con el selector de vista.
+    // Los controles de la llamada siguen a la vista.
     await expect(botonCompartir(page)).toBeInViewport();
     const ctrl = await caja(botonCompartir(page));
     expect(ctrl.y + ctrl.height).toBeLessThanOrEqual(alto + margen);
-    // La lista de canales sigue siendo alcanzable.
+    // La lista de canales sigue siendo alcanzable: se desplaza la barra hasta el botón de voz, que queda visible,
+    // dentro de la barra lateral y sin que la tarjeta lo tape.
+    await botonCanal(page, canal.name).scrollIntoViewIfNeeded();
     const boton = await caja(botonCanal(page, canal.name));
-    expect(boton.y).toBeGreaterThanOrEqual(lateral.y - margen);
+    const p2 = await caja(panel(page));
+    expect(boton.height).toBeGreaterThan(0);
+    expect(contenida(boton, lateral)).toBe(true);
+    expect(solapan(boton, p2)).toBe(false);
 
     mkdirSync(CAPTURAS_DIR, { recursive: true });
     const ruta = join(CAPTURAS_DIR, `10-pantalla-${ancho}.png`);

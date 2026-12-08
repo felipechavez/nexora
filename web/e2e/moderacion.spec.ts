@@ -1,4 +1,4 @@
-import { cambiarSilencioDeServidor, cambiarVeto, crearCanalDeVoz, crearInvitacion, crearServidor, crearUsuario, cambiarRol, expect, sufijo, test, type Sesion, type ServidorCreado } from "./support";
+import { abrirMiembros, cambiarSilencioDeServidor, cambiarVeto, crearCanalDeVoz, crearInvitacion, crearServidor, crearUsuario, cambiarRol, expect, sufijo, test, type Sesion, type ServidorCreado } from "./support";
 import type { Page } from "@playwright/test";
 
 // Moderación básica de la Fase 5 contra la API y LiveKit reales (voz con el micrófono falso de Chromium, ver playwright.config.ts).
@@ -130,6 +130,7 @@ test("desconectar de la voz: el miembro ve el motivo y puede volver a entrar", a
 test("vetar: el afectado ve el aviso, no puede volver con una invitación y levantar el veto lo permite; el registro lo anota", async ({ nuevaSesion, request }) => {
   const { dueno, servidor, codigo, miembros: [a] } = await escenario(nuevaSesion, request, 1);
 
+  await abrirMiembros(dueno.page);
   await dueno.page.getByRole("button", { name: `Vetar a ${a!.cuenta.displayName}`, exact: true }).click();
   await expect(dueno.page.getByRole("dialog")).toContainText("no podrá volver");
   await dueno.page.getByRole("dialog").getByRole("button", { name: "Vetar", exact: true }).click();
@@ -160,6 +161,7 @@ test("la jerarquía oculta las acciones: un Admin solo modera a un Member y nadi
   await cambiarRol(request, dueno, servidor.id, admin!.id, "Admin");
   await cambiarRol(request, dueno, servidor.id, otroAdmin!.id, "Admin");
   await admin!.page.reload();
+  await abrirMiembros(admin!.page);
   const lista = admin!.page.getByRole("complementary", { name: "Miembros" });
   await expect(lista.getByRole("button", { name: `Vetar a ${miembro!.cuenta.displayName}`, exact: true })).toBeVisible();
   await expect(lista.getByRole("button", { name: `Expulsar a ${miembro!.cuenta.displayName}`, exact: true })).toBeVisible();
@@ -168,6 +170,7 @@ test("la jerarquía oculta las acciones: un Admin solo modera a un Member y nadi
   await expect(lista.getByRole("button", { name: `Vetar a ${dueno.cuenta.displayName}`, exact: true })).toHaveCount(0);
   // Un Member no ve ninguna.
   await miembro!.page.reload();
+  await abrirMiembros(miembro!.page);
   await expect(miembro!.page.getByRole("complementary", { name: "Miembros" }).getByRole("button", { name: /^(Vetar|Expulsar) a / })).toHaveCount(0);
 });
 

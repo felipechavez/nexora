@@ -25,6 +25,23 @@ function runAction(serverId: string, userId: string, action: VoiceAction): Promi
   }
 }
 
+/** Estado en texto de un participante (solo apoyo visual: los iconos con texto alternativo siguen siendo la fuente accesible). */
+function stateText(p: VoiceParticipant, talking: boolean): string {
+  if (p.selfDeaf) return "ensordecido";
+  if (p.selfMute || p.serverMuted) return "silenciado";
+  if (p.screenSharing) return "en directo";
+  return talking ? "hablando" : "conectado";
+}
+
+/** Ecualizador de 4 barras: solo CSS (@keyframes eq) y decorativo, sin role="img". */
+function SpeakingBars() {
+  return (
+    <span className="speaking-bars" aria-hidden="true">
+      <span /><span /><span /><span />
+    </span>
+  );
+}
+
 /** Quién está en un canal de voz, con silencio, ensordecido e indicador de quién habla. */
 export function VoiceParticipants({ channelName, participants, speaking, currentUserId, onWatch, moderation, encryption }: {
   channelName: string;
@@ -66,7 +83,10 @@ export function VoiceParticipants({ channelName, participants, speaking, current
           return (
             <li key={p.userId} data-testid="voice-participant" data-speaking={talking ? "true" : "false"}>
               <span className={`avatar small${talking ? " speaking" : ""}`} aria-hidden="true">{p.displayName.charAt(0).toUpperCase()}</span>
-              <span className="member-name">{p.displayName}{p.userId === currentUserId ? " (tú)" : ""}</span>
+              <span className="voice-who">
+                <span className="voice-name">{p.displayName}{p.userId === currentUserId ? " (tú)" : ""}</span>
+                <span className="voice-state" aria-hidden="true">{stateText(p, talking)}</span>
+              </span>
               {talking && <span className="visually-hidden">Hablando</span>}
               {encryption && <EncryptionMark status={encryption[p.userId]} name={p.displayName} />}
               {p.screenSharing && <span className="live-badge" data-testid="live-badge">En vivo</span>}
@@ -75,6 +95,7 @@ export function VoiceParticipants({ channelName, participants, speaking, current
               )}
               {p.serverMuted && <ServerMutedIcon />}
               {p.selfDeaf ? <DeafenedIcon /> : p.selfMute ? <MutedIcon /> : null}
+              {talking && <SpeakingBars />}
               {canMod && (
                 <span className="voice-mod" role="group" aria-label={`Moderar a ${p.displayName}`}>
                   <button

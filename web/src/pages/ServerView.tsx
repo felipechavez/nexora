@@ -1,24 +1,27 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { channelsApi, membersApi } from "../api/client";
-import { hasRole, type Channel, type ChannelType, type Member, type Role } from "../api/types";
+import { hasRole, type Channel, type ChannelType, type Role } from "../api/types";
 import { ChatChannel } from "../chat/ChatChannel";
 import { useUnread } from "../chat/UnreadContext";
 import { sortMembers } from "../chat/members";
 import { formatCount } from "../chat/unread";
 import { Alert } from "../components/Alert";
+import { SettingsIcon, SpeakerIcon } from "../components/icons";
 import { ConfirmDialog, NameDialog } from "../components/Dialogs";
 import { useLoad } from "../hooks";
 import { useRealtime, useRealtimeEvent } from "../realtime/RealtimeContext";
 import { useAuth } from "../auth/AuthContext";
 import { MemberModerationDialog, type MemberModerationAction } from "../moderation/MemberModerationDialog";
-import { canModerate } from "../moderation/permissions";
 import { useVoice } from "../voice/VoiceContext";
 import { VoiceParticipants, type VoiceModeration } from "../voice/VoiceParticipants";
 import { StreamStage } from "../voice/StreamStage";
+import { useVoiceDockSlot } from "../voice/VoiceDock";
 import { LockIcon } from "../voice/icons";
 import { participantsOf } from "../voice/state";
 import { ROLE_LABEL } from "./labels";
+import { MembersDrawer } from "./MembersDrawer";
+import { MEMBERS_DRAWER_ID, useMembersOpen } from "./membersOpen";
 import { useServers } from "./ServersContext";
 
 type Dialog =
@@ -41,18 +44,19 @@ function ChannelRow({ channel, serverName, selected, joined, unread, mentions, c
   onDelete: () => void;
 }) {
   const voice = channel.type === "Voice";
-  const prefix = voice ? "Voz" : "#";
   return (
-    <li className="channel-row">
+    <li className={`channel-row${voice ? " voice-row" : ""}${canManage ? " has-actions" : ""}`}>
       {voice ? (
-        <VoiceChannelButton channel={channel} serverName={serverName} joined={joined} onJoin={onJoin} prefix={prefix} moderation={moderation} />
+        <VoiceChannelButton channel={channel} serverName={serverName} joined={joined} onJoin={onJoin} moderation={moderation} />
       ) : (
         <Link
           className={`channel${selected ? " active" : ""}${unread > 0 ? " unread" : ""}`}
           aria-current={selected ? "page" : undefined}
           to={`/servers/${channel.serverId}/channels/${channel.id}`}
         >
-          <span className="channel-prefix" aria-hidden="true">{prefix}</span> <span className="visually-hidden">Canal de texto </span>{channel.name}
+          <span className="channel-prefix" aria-hidden="true">#</span>
+          <span className="visually-hidden">Canal de texto </span>
+          <span className="channel-name">{channel.name}</span>
           {unread > 0 && <span className="count" data-testid="unread-count"><span className="visually-hidden"> {unread} sin leer</span><span aria-hidden="true">{formatCount(unread)}</span></span>}
           {mentions > 0 && <span className="badge" data-testid="mention-badge"><span className="visually-hidden"> {mentions} menciones</span><span aria-hidden="true">@{formatCount(mentions)}</span></span>}
         </Link>
@@ -67,43 +71,43 @@ function ChannelRow({ channel, serverName, selected, joined, unread, mentions, c
   );
 }
 
-/** Canal de voz: un clic entra; debajo, quién está dentro (también si tú no lo estás). */
-function VoiceChannelButton({ channel, serverName, joined, onJoin, prefix, moderation }: { channel: Channel; serverName: string; joined: boolean; onJoin: () => void; prefix: string; moderation?: VoiceModeration }) {
+/** Sala de voz como tarjeta: la cabecera es el único botón (entra en la sala); debajo, quién está dentro (también si tú no lo estás). */
+function VoiceChannelButton({ channel, serverName, joined, onJoin, moderation }: { channel: Channel; serverName: string; joined: boolean; onJoin: () => void; moderation?: VoiceModeration }) {
   const { user } = useAuth();
   const { states, session, watchFrom } = useVoice();
   const speaking = useMemo(() => new Set(session?.channelId === channel.id ? session.speaking : []), [session, channel.id]);
+  const participants = participantsOf(states, channel.id);
   return (
-    <div className="voice-channel">
-      <button type="button" className={`channel voice${joined ? " active" : ""}`} aria-current={joined ? "true" : undefined} onClick={onJoin}>
-        <span className="channel-prefix" aria-hidden="true">{prefix}</span> <span className="visually-hidden">Canal de voz </span>{channel.name}
+    <div className={`voice-room${joined ? " joined" : ""}`}>
+      <button type="button" className="voice-room-head ghost" aria-current={joined ? "true" : undefined} onClick={onJoin}>
+        <SpeakerIcon className="voice-room-icon" />
+        <span className="visually-hidden">Canal de voz </span>
+        <span className="voice-room-name">{channel.name}</span>
         {channel.e2ee && <LockIcon label="Cifrado de extremo a extremo (hace falta la contraseña del canal)" />}
+        <span className="voice-room-count" aria-hidden="true">{participants.length}</span>
       </button>
-      <VoiceParticipants channelName={channel.name} participants={participantsOf(states, channel.id)} speaking={speaking} currentUserId={user?.id} moderation={moderation}
+      <VoiceParticipants channelName={channel.name} participants={participants} speaking={speaking} currentUserId={user?.id} moderation={moderation}
         encryption={session?.channelId === channel.id && session.e2ee ? session.encryption : undefined}
         onWatch={(userId) => watchFrom({ serverId: channel.serverId, serverName, channelId: channel.id, channelName: channel.name, e2ee: channel.e2ee }, userId)}
       />
+      {participants.length === 0 && <p className="voice-room-empty">Sala vacía · toca para entrar</p>}
     </div>
   );
 }
 
-function MemberList({ members, actor, onAction }: { members: Member[]; actor: { id: string | undefined; role: Role }; onAction: (action: MemberModerationAction) => void }) {
+/** Perfil al pie de la barra lateral: avatar con presencia, nombre y rol en este servidor. */
+function SidebarProfile({ name, role }: { name: string; role: Role }) {
   return (
-    <ul className="members">
-      {sortMembers(members).map((m) => (
-        <li key={m.userId}>
-          <span className="avatar small" aria-hidden="true">{m.displayName.charAt(0).toUpperCase()}</span>
-          <span className="member-name">{m.displayName}</span>
-          <span className={`presence ${m.online ? "online" : "offline"}`} role="img" aria-label={m.online ? "En línea" : "Desconectado"} title={m.online ? "En línea" : "Desconectado"} />
-          <span className={`role role-${m.role.toLowerCase()}`}>{ROLE_LABEL[m.role]}</span>
-          {canModerate(actor, { id: m.userId, role: m.role }) && (
-            <span className="member-mod" role="group" aria-label={`Moderar a ${m.displayName}`}>
-              <button type="button" className="icon" aria-label={`Expulsar a ${m.displayName}`} onClick={() => onAction({ kind: "kick", member: m })}>Expulsar</button>
-              <button type="button" className="icon" aria-label={`Vetar a ${m.displayName}`} onClick={() => onAction({ kind: "ban", member: m })}>Vetar</button>
-            </span>
-          )}
-        </li>
-      ))}
-    </ul>
+    <div className="sidebar-profile">
+      <span className="profile-avatar" aria-hidden="true">
+        {name.charAt(0).toUpperCase()}
+        <span className="profile-presence" />
+      </span>
+      <span className="profile-text">
+        <span className="profile-name">{name}</span>
+        <span className={`profile-role${role === "Owner" ? " role-owner" : ""}`}>{ROLE_LABEL[role]}</span>
+      </span>
+    </div>
   );
 }
 
@@ -116,6 +120,8 @@ export function ServerView() {
   const navigate = useNavigate();
   const server = servers.find((s) => s.id === serverId);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [membersOpen, setMembersOpen] = useMembersOpen();
+  const membersButton = useRef<HTMLButtonElement>(null);
   const [memberAction, setMemberAction] = useState<MemberModerationAction | null>(null);
   const { user } = useAuth();
   const channels = useLoad(() => channelsApi.list(serverId), `channels:${serverId}`);
@@ -169,6 +175,7 @@ export function ServerView() {
     members.setData((prev) => (prev ?? []).map((m) => (m.userId === e.userId ? { ...m, online: e.online } : m)));
   });
 
+  const setDockSlot = useVoiceDockSlot();
   const memberList = members.data;
   const knownMembers = useMemo(() => memberList ?? [], [memberList]);
 
@@ -178,6 +185,8 @@ export function ServerView() {
   const actor = { id: user?.id, role: server.role };
   const roles = new Map(knownMembers.map((m) => [m.userId, m.role]));
   const moderation: VoiceModeration | undefined = canManage ? { serverId, actor, roleOf: (userId) => roles.get(userId) } : undefined;
+  const onlineCount = knownMembers.filter((m) => m.online).length;
+  const memberSummary = `${knownMembers.length} ${knownMembers.length === 1 ? "miembro" : "miembros"} · ${onlineCount} en línea`;
   const all = channels.data ?? [];
   const text = all.filter((c) => c.type === "Text");
   const voice = all.filter((c) => c.type === "Voice");
@@ -190,54 +199,66 @@ export function ServerView() {
     <div className="server-view">
       <aside className="sidebar" aria-label="Canales">
         <header className="sidebar-header">
-          <h1 title={server.name}>{server.name}</h1>
-          <Link to={`/servers/${server.id}/settings`} className="link">Ajustes</Link>
+          <div className="sidebar-title">
+            <h1 title={server.name}>{server.name}</h1>
+            {members.data && <p className="sidebar-meta">{memberSummary}</p>}
+          </div>
+          <Link to={`/servers/${server.id}/settings`} className="icon-link" aria-label="Ajustes" title="Ajustes">
+            <SettingsIcon />
+          </Link>
         </header>
-        <Alert message={channels.error?.message} />
-        {(["Texto", "Voz"] as const).map((label) => {
-          const group = label === "Texto" ? text : voice;
-          const type = label === "Texto" ? "Text" : "Voice";
-          return (
-            <section key={label} aria-label={`Canales de ${label.toLowerCase()}`}>
-              <div className="group-header">
-                <h2>{label}</h2>
-                {canManage && (
-                  <button type="button" className="icon" aria-label={`Crear canal de ${label.toLowerCase()}`} onClick={() => setDialog({ kind: "create", type })}>
-                    Crear
-                  </button>
-                )}
-              </div>
-              <ul>
-                {group.map((channel) => (
-                  <ChannelRow
-                    key={channel.id}
-                    channel={channel}
-                    serverName={server.name}
-                    selected={type === "Text" && channel.id === current?.id}
-                    joined={voiceChat.session?.channelId === channel.id && voiceChat.session.status !== "disconnected"}
-                    unread={unread[serverId]?.[channel.id]?.unread ?? 0}
-                    mentions={unread[serverId]?.[channel.id]?.mentions ?? 0}
-                    canManage={canManage}
-                    moderation={moderation}
-                    onJoin={() => voiceChat.join({ serverId, serverName: server.name, channelId: channel.id, channelName: channel.name, e2ee: channel.e2ee })}
-                    onRename={() => setDialog({ kind: "rename", channel })}
-                    onDelete={() => setDialog({ kind: "delete", channel })}
-                  />
-                ))}
-              </ul>
-            </section>
-          );
-        })}
-        {notificationPermission === "default" && (
-          <button type="button" className="secondary notify" onClick={requestNotifications}>
-            Activar notificaciones de menciones
-          </button>
-        )}
+        <div className="sidebar-body">
+          <Alert message={channels.error?.message} />
+          {(["Texto", "Voz"] as const).map((label) => {
+            const group = label === "Texto" ? text : voice;
+            const type = label === "Texto" ? "Text" : "Voice";
+            return (
+              <section key={label} aria-label={`Canales de ${label.toLowerCase()}`}>
+                <div className="group-header">
+                  <h2>{label === "Texto" ? "Canales" : "Salas de voz"}</h2>
+                  {canManage && (
+                    <button type="button" className="group-add ghost" aria-label={`Crear canal de ${label.toLowerCase()}`} title={`Crear canal de ${label.toLowerCase()}`} onClick={() => setDialog({ kind: "create", type })}>
+                      +
+                    </button>
+                  )}
+                </div>
+                <ul>
+                  {group.map((channel) => (
+                    <ChannelRow
+                      key={channel.id}
+                      channel={channel}
+                      serverName={server.name}
+                      selected={type === "Text" && channel.id === current?.id}
+                      joined={voiceChat.session?.channelId === channel.id && voiceChat.session.status !== "disconnected"}
+                      unread={unread[serverId]?.[channel.id]?.unread ?? 0}
+                      mentions={unread[serverId]?.[channel.id]?.mentions ?? 0}
+                      canManage={canManage}
+                      moderation={moderation}
+                      onJoin={() => voiceChat.join({ serverId, serverName: server.name, channelId: channel.id, channelName: channel.name, e2ee: channel.e2ee })}
+                      onRename={() => setDialog({ kind: "rename", channel })}
+                      onDelete={() => setDialog({ kind: "delete", channel })}
+                    />
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
+          {notificationPermission === "default" && (
+            <button type="button" className="secondary notify" onClick={requestNotifications}>
+              Activar notificaciones de menciones
+            </button>
+          )}
+        </div>
+        {/* Destino del portal de la tarjeta de voz (ver VoiceDock). */}
+        <div className="voice-dock-slot" ref={setDockSlot} />
+        {user && <SidebarProfile name={user.displayName} role={server.role} />}
       </aside>
 
       <main className="content">
         <header className="content-header">
-          <h2>{showStage ? "Transmisiones" : current ? `# ${current.name}` : "Sin canales de texto"}</h2>
+          <h2 className="content-title">
+            {showStage ? "Transmisiones" : current ? <><span className="content-hash" aria-hidden="true">#</span>{current.name}</> : "Sin canales de texto"}
+          </h2>
           {inCall && (
             <div className="view-switch" role="group" aria-label="Vista principal">
               <button type="button" className="secondary" aria-pressed={!showStage} onClick={voiceChat.closeStage}>Chat</button>
@@ -246,6 +267,25 @@ export function ServerView() {
               </button>
             </div>
           )}
+          {/* Siempre visible: solo está deshabilitado mientras carga sin datos (primera carga o cambio de servidor), sin «(0)». Con error se puede abrir el cajón, que muestra el aviso; con el cajón abierto sigue activo para cerrarlo. */}
+          <button
+            ref={membersButton}
+            type="button"
+            className={`members-toggle ghost${membersOpen ? " open" : ""}`}
+            aria-label={`${membersOpen ? "Ocultar" : "Mostrar"} miembros${memberList ? ` (${knownMembers.length})` : ""}`}
+            title={`${membersOpen ? "Ocultar" : "Mostrar"} miembros`}
+            aria-expanded={membersOpen}
+            aria-controls={MEMBERS_DRAWER_ID}
+            disabled={members.loading && !memberList && !membersOpen}
+            onClick={() => setMembersOpen(!membersOpen)}
+          >
+            <span className="avatar-stack" aria-hidden="true">
+              {sortMembers(knownMembers).slice(0, 3).map((m) => (
+                <span key={m.userId} className={`stack-avatar${m.online ? "" : " offline"}`}>{m.displayName.charAt(0).toUpperCase()}</span>
+              ))}
+            </span>
+            <span className="members-toggle-count" aria-hidden="true">{memberList ? knownMembers.length : members.loading ? "…" : "!"}</span>
+          </button>
         </header>
         {showStage ? (
           <StreamStage />
@@ -264,11 +304,16 @@ export function ServerView() {
         )}
       </main>
 
-      <aside className="members-panel" aria-label="Miembros">
-        <h2>Miembros{members.data ? ` (${members.data.length})` : ""}</h2>
-        <Alert message={members.error?.message} />
-        {members.data && <MemberList members={members.data} actor={actor} onAction={setMemberAction} />}
-      </aside>
+      {membersOpen && (
+        <MembersDrawer
+          members={members.data}
+          error={members.error?.message}
+          actor={actor}
+          onAction={setMemberAction}
+          onClose={() => setMembersOpen(false)}
+          returnFocus={membersButton}
+        />
+      )}
 
       {memberAction && (
         <MemberModerationDialog
