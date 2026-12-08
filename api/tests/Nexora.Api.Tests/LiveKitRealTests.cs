@@ -30,7 +30,7 @@ namespace Nexora.Api.Tests;
 public class LiveKitRealTests
 {
     // Debe coincidir con infra/docker-compose.yml.
-    private const string Image = "livekit/livekit-server:v1.9.0";
+    private const string Image = "livekit/livekit-server:v1.13.11";
 
     // Cliente WebRTC real (pion) para tener un participante de verdad: el CLI oficial de LiveKit, fijado por digest.
     private const string CliImage = "livekit/livekit-cli@sha256:e11ef86b0f323180316da9f431ecbe34254eebb0177634f55bde1f4846e6cdff";

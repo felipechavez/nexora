@@ -158,7 +158,7 @@ services:
     logging: *default-logging
 
   livekit:
-    image: livekit/livekit-server:v1.9.0
+    image: livekit/livekit-server:v1.13.11
     # El YAML necesita el nombre de la clave (webhooks) y el dominio TURN: se sustituyen ${NEXORA_WEBHOOK_API_KEY} y
     # ${NEXORA_TURN_DOMAIN} al arrancar (sed) y se escribe en /tmp, así los valores no están en ningún archivo versionado.
     # La clave debe ser alfanumérica y el dominio solo letras, números, puntos y guiones (si no, el sed los

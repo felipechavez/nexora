@@ -97,7 +97,7 @@ services:
     restart: unless-stopped
 
   livekit:
-    image: livekit/livekit-server:v1.9.0
+    image: livekit/livekit-server:v1.13.11
     # El YAML necesita el nombre de la clave para firmar los webhooks: se sustituye ${NEXORA_WEBHOOK_API_KEY} al
     # arrancar (sed) y se escribe en /tmp, así el valor no está en ningún archivo versionado.
     # La clave debe ser alfanumérica (si no, el sed la interpretaría): si no lo es, el contenedor falla al arrancar.
