@@ -41,7 +41,7 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: postgres:17.6-alpine
+    image: postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
     environment:
       POSTGRES_DB: nexora
       POSTGRES_USER: nexora
@@ -58,7 +58,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7.4-alpine
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?definelo-en-infra-env}
@@ -97,7 +97,7 @@ services:
     restart: unless-stopped
 
   livekit:
-    image: livekit/livekit-server:v1.13.11
+    image: livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20
     # El YAML necesita el nombre de la clave para firmar los webhooks: se sustituye ${NEXORA_WEBHOOK_API_KEY} al
     # arrancar (sed) y se escribe en /tmp, así el valor no está en ningún archivo versionado.
     # La clave debe ser alfanumérica (si no, el sed la interpretaría): si no lo es, el contenedor falla al arrancar.

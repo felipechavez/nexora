@@ -10,7 +10,7 @@ public static class SharedRedis
 {
     private static readonly Lazy<Task<RedisContainer>> Container = new(async () =>
     {
-        var container = new RedisBuilder("redis:7.4-alpine").Build();
+        var container = new RedisBuilder("redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe").Build();
         await container.StartAsync();
         return container;
     });

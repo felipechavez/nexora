@@ -100,7 +100,7 @@ Al arrancar, el runtime puede escribir alguna línea que no es JSON (p. ej. avis
 La API sirve `/metrics` (formato Prometheus) **solo por el puerto interno 9464** (`Metrics__Enabled`, `Metrics__Port`
 y `ASPNETCORE_HTTP_PORTS=8080;9464` en el compose). Ese puerto no se publica y Caddy solo apunta al 8080; además la
 API responde 404 a `/metrics` por el 8080 y Caddy lo responde 404 en `APP_DOMAIN`. LiveKit expone el suyo en el
-puerto interno 6789 (`prometheus_port`), tampoco publicado. Sin `Metrics__Enabled` la API no expone métricas
+puerto interno 6789 (`prometheus.port`), tampoco publicado. Sin `Metrics__Enabled` la API no expone métricas
 (es el valor por defecto fuera de este compose). La API
 se niega a arrancar si `Metrics__Port` coincide con un puerto público (`Metrics__PublicPorts`, por defecto `8080`).
 

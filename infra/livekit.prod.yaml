@@ -26,4 +26,5 @@ logging:
   level: info
 # Métricas Prometheus (/metrics en este puerto). No se publica en el compose ni lo proxifica Caddy: solo lo ve la red
 # interna de Docker (lo consulta el Prometheus del perfil "observabilidad").
-prometheus_port: 6789
+prometheus:
+  port: 6789

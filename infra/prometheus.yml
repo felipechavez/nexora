@@ -10,7 +10,7 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["api:9464"]
-  # LiveKit: prometheus_port de livekit.prod.yaml.
+  # LiveKit: prometheus.port de livekit.prod.yaml.
   - job_name: livekit
     metrics_path: /metrics
     static_configs:
