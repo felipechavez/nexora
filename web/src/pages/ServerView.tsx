@@ -7,6 +7,7 @@ import { useUnread } from "../chat/UnreadContext";
 import { sortMembers } from "../chat/members";
 import { formatCount } from "../chat/unread";
 import { Alert } from "../components/Alert";
+import { Avatar } from "../components/Avatar";
 import { SettingsIcon, SpeakerIcon } from "../components/icons";
 import { ConfirmDialog, NameDialog } from "../components/Dialogs";
 import { useLoad } from "../hooks";
@@ -24,12 +25,15 @@ import { MembersDrawer } from "./MembersDrawer";
 import { MEMBERS_DRAWER_ID, useMembersOpen } from "./membersOpen";
 import { useServers } from "./ServersContext";
 
+/** Nombre y avatar actuales de un usuario según la lista de miembros. */
+type Profiles = (userId: string) => { displayName: string; avatarId: string | null } | undefined;
+
 type Dialog =
   | { kind: "create"; type: ChannelType }
   | { kind: "rename"; channel: Channel }
   | { kind: "delete"; channel: Channel };
 
-function ChannelRow({ channel, serverName, selected, joined, unread, mentions, canManage, moderation, onJoin, onRename, onDelete }: {
+function ChannelRow({ channel, serverName, selected, joined, unread, mentions, canManage, moderation, profileOf, onJoin, onRename, onDelete }: {
   channel: Channel;
   serverName: string;
   selected: boolean;
@@ -39,6 +43,7 @@ function ChannelRow({ channel, serverName, selected, joined, unread, mentions, c
   mentions: number;
   canManage: boolean;
   moderation?: VoiceModeration;
+  profileOf: Profiles;
   onJoin: () => void;
   onRename: () => void;
   onDelete: () => void;
@@ -47,7 +52,7 @@ function ChannelRow({ channel, serverName, selected, joined, unread, mentions, c
   return (
     <li className={`channel-row${voice ? " voice-row" : ""}${canManage ? " has-actions" : ""}`}>
       {voice ? (
-        <VoiceChannelButton channel={channel} serverName={serverName} joined={joined} onJoin={onJoin} moderation={moderation} />
+        <VoiceChannelButton channel={channel} serverName={serverName} joined={joined} onJoin={onJoin} moderation={moderation} profileOf={profileOf} />
       ) : (
         <Link
           className={`channel${selected ? " active" : ""}${unread > 0 ? " unread" : ""}`}
@@ -72,7 +77,7 @@ function ChannelRow({ channel, serverName, selected, joined, unread, mentions, c
 }
 
 /** Sala de voz como tarjeta: la cabecera es el único botón (entra en la sala); debajo, quién está dentro (también si tú no lo estás). */
-function VoiceChannelButton({ channel, serverName, joined, onJoin, moderation }: { channel: Channel; serverName: string; joined: boolean; onJoin: () => void; moderation?: VoiceModeration }) {
+function VoiceChannelButton({ channel, serverName, joined, onJoin, moderation, profileOf }: { channel: Channel; serverName: string; joined: boolean; onJoin: () => void; moderation?: VoiceModeration; profileOf: Profiles }) {
   const { user } = useAuth();
   const { states, session, watchFrom } = useVoice();
   const speaking = useMemo(() => new Set(session?.channelId === channel.id ? session.speaking : []), [session, channel.id]);
@@ -86,7 +91,7 @@ function VoiceChannelButton({ channel, serverName, joined, onJoin, moderation }:
         {channel.e2ee && <LockIcon label="Cifrado de extremo a extremo (hace falta la contraseña del canal)" />}
         <span className="voice-room-count" aria-hidden="true">{participants.length}</span>
       </button>
-      <VoiceParticipants channelName={channel.name} participants={participants} speaking={speaking} currentUserId={user?.id} moderation={moderation}
+      <VoiceParticipants channelName={channel.name} participants={participants} speaking={speaking} currentUserId={user?.id} moderation={moderation} profileOf={profileOf}
         encryption={session?.channelId === channel.id && session.e2ee ? session.encryption : undefined}
         onWatch={(userId) => watchFrom({ serverId: channel.serverId, serverName, channelId: channel.id, channelName: channel.name, e2ee: channel.e2ee }, userId)}
       />
@@ -96,13 +101,12 @@ function VoiceChannelButton({ channel, serverName, joined, onJoin, moderation }:
 }
 
 /** Perfil al pie de la barra lateral: avatar con presencia, nombre y rol en este servidor. */
-function SidebarProfile({ name, role }: { name: string; role: Role }) {
+function SidebarProfile({ userId, avatarId, name, role }: { userId: string; avatarId: string | null; name: string; role: Role }) {
   return (
     <div className="sidebar-profile">
-      <span className="profile-avatar" aria-hidden="true">
-        {name.charAt(0).toUpperCase()}
+      <Avatar className="profile-avatar" userId={userId} avatarId={avatarId} name={name}>
         <span className="profile-presence" />
-      </span>
+      </Avatar>
       <span className="profile-text">
         <span className="profile-name">{name}</span>
         <span className={`profile-role${role === "Owner" ? " role-owner" : ""}`}>{ROLE_LABEL[role]}</span>
@@ -171,6 +175,10 @@ export function ServerView() {
   useRealtimeEvent("MemberRoleChanged", (e) => {
     if (e.serverId === serverId) members.setData((prev) => (prev ?? []).map((m) => (m.userId === e.userId ? { ...m, role: e.role } : m)));
   });
+  // El nombre y el avatar cambian en vivo; el evento solo llega a quienes comparten servidor con el usuario.
+  useRealtimeEvent("UserUpdated", (e) => {
+    members.setData((prev) => (prev ?? []).map((m) => (m.userId === e.userId ? { ...m, displayName: e.displayName, avatarId: e.avatarId } : m)));
+  });
   useRealtimeEvent("PresenceChanged", (e) => {
     members.setData((prev) => (prev ?? []).map((m) => (m.userId === e.userId ? { ...m, online: e.online } : m)));
   });
@@ -184,6 +192,8 @@ export function ServerView() {
   const canManage = hasRole(server.role, "Admin");
   const actor = { id: user?.id, role: server.role };
   const roles = new Map(knownMembers.map((m) => [m.userId, m.role]));
+  const profiles = new Map(knownMembers.map((m) => [m.userId, { displayName: m.displayName, avatarId: m.avatarId }]));
+  const profileOf: Profiles = (userId) => profiles.get(userId);
   const moderation: VoiceModeration | undefined = canManage ? { serverId, actor, roleOf: (userId) => roles.get(userId) } : undefined;
   const onlineCount = knownMembers.filter((m) => m.online).length;
   const memberSummary = `${knownMembers.length} ${knownMembers.length === 1 ? "miembro" : "miembros"} · ${onlineCount} en línea`;
@@ -234,6 +244,7 @@ export function ServerView() {
                       mentions={unread[serverId]?.[channel.id]?.mentions ?? 0}
                       canManage={canManage}
                       moderation={moderation}
+                      profileOf={profileOf}
                       onJoin={() => voiceChat.join({ serverId, serverName: server.name, channelId: channel.id, channelName: channel.name, e2ee: channel.e2ee })}
                       onRename={() => setDialog({ kind: "rename", channel })}
                       onDelete={() => setDialog({ kind: "delete", channel })}
@@ -251,7 +262,7 @@ export function ServerView() {
         </div>
         {/* Destino del portal de la tarjeta de voz (ver VoiceDock). */}
         <div className="voice-dock-slot" ref={setDockSlot} />
-        {user && <SidebarProfile name={user.displayName} role={server.role} />}
+        {user && <SidebarProfile userId={user.id} avatarId={user.avatarId} name={user.displayName} role={server.role} />}
       </aside>
 
       <main className="content">
@@ -281,7 +292,7 @@ export function ServerView() {
           >
             <span className="avatar-stack" aria-hidden="true">
               {sortMembers(knownMembers).slice(0, 3).map((m) => (
-                <span key={m.userId} className={`stack-avatar${m.online ? "" : " offline"}`}>{m.displayName.charAt(0).toUpperCase()}</span>
+                <Avatar key={m.userId} className={`stack-avatar${m.online ? "" : " offline"}`} userId={m.userId} avatarId={m.avatarId} name={m.displayName} />
               ))}
             </span>
             <span className="members-toggle-count" aria-hidden="true">{memberList ? knownMembers.length : members.loading ? "…" : "!"}</span>

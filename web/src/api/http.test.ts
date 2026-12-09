@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json } from "../testing/fakeApi";
-import { authApi } from "./client";
+import { accountApi, authApi } from "./client";
 import { ApiError } from "./errors";
 import { request } from "./http";
 import { getAccessToken, onSessionLost, resetSessionForTests, setAccessToken } from "./session";
@@ -169,5 +169,71 @@ describe("cliente de API", () => {
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
     expect(fn).toHaveBeenCalledWith("/api/auth/login", expect.objectContaining({ credentials: "include" }));
+  });
+
+  it("un Blob se envía tal cual y con su propio Content-Type (sin JSON.stringify)", async () => {
+    const fn = vi.fn<typeof fetch>(async () => json({ id: "u1", displayName: "Ana", email: "ana@example.com", avatarId: "a1" }));
+    vi.stubGlobal("fetch", fn);
+    setAccessToken("new");
+    const image = new Blob([new Uint8Array([1, 2, 3])], { type: "image/webp" });
+
+    await accountApi.uploadAvatar(image);
+
+    const init = fn.mock.calls[0]?.[1];
+    expect(init?.method).toBe("PUT");
+    expect(init?.body).toBe(image);
+    expect(new Headers(init?.headers).get("Content-Type")).toBe("image/webp");
+  });
+
+  it("un cuerpo JSON sigue enviándose como application/json", async () => {
+    const fn = vi.fn<typeof fetch>(async () => json({ ok: true }));
+    vi.stubGlobal("fetch", fn);
+    setAccessToken("new");
+
+    await request("/api/x", { method: "POST", body: { a: 1 } });
+
+    const init = fn.mock.calls[0]?.[1];
+    expect(init?.body).toBe('{"a":1}');
+    expect(new Headers(init?.headers).get("Content-Type")).toBe("application/json");
+  });
+
+  it("ApiError.extensions conserva el resto del ProblemDetails (servers del 409)", async () => {
+    const servers = [{ id: "s1", name: "Servidor ficticio" }];
+    vi.stubGlobal("fetch", vi.fn(async () => json({ title: "Conflicto", status: 409, detail: "Eres propietario.", servers }, 409)));
+    setAccessToken("new");
+
+    const error = await accountApi.deleteAccount("clave-ficticia-1", "ELIMINAR").catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ApiError);
+    const apiError = error as ApiError;
+    expect(apiError.status).toBe(409);
+    expect(apiError.extensions.servers).toEqual(servers);
+    expect(apiError.extensions).not.toHaveProperty("title");
+    // Un 409 no es una sesión caducada: el token se conserva.
+    expect(getAccessToken()).toBe("new");
+  });
+
+  it("changePassword guarda el access token nuevo (como el login) y envía cookies", async () => {
+    const fn = vi.fn<typeof fetch>(async () =>
+      json({ accessToken: "nuevo", expiresIn: 900, user: { id: "u1", displayName: "Ana", email: "ana@example.com", avatarId: null } }));
+    vi.stubGlobal("fetch", fn);
+    setAccessToken("viejo");
+
+    const auth = await accountApi.changePassword("clave-actual-ficticia", "clave-nueva-ficticia");
+
+    expect(auth.user.id).toBe("u1");
+    expect(getAccessToken()).toBe("nuevo");
+    expect(fn).toHaveBeenCalledWith("/api/auth/password", expect.objectContaining({ method: "POST", credentials: "include" }));
+  });
+
+  it("logoutAll y deleteAccount borran el token en memoria al terminar", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
+    setAccessToken("new");
+    await accountApi.logoutAll();
+    expect(getAccessToken()).toBeNull();
+
+    setAccessToken("new");
+    await accountApi.deleteAccount("clave-ficticia-1", "ELIMINAR");
+    expect(getAccessToken()).toBeNull();
   });
 });

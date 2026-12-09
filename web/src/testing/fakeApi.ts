@@ -12,7 +12,7 @@ export const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve
  * cookie son una reutilización y revocan la sesión entera.
  */
 export function createRefreshServer() {
-  const state = { refreshCalls: 0, inFlight: 0, revoked: false, rotations: 0, user: { id: "u1", displayName: "Ana", email: "ana@example.com" } };
+  const state = { refreshCalls: 0, inFlight: 0, revoked: false, rotations: 0, user: { id: "u1", displayName: "Ana", email: "ana@example.com", avatarId: null as string | null } };
 
   const handler = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
     if (String(input) !== "/api/auth/refresh") throw new Error(`Petición inesperada: ${String(input)}`);

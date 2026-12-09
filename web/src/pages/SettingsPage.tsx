@@ -7,8 +7,6 @@ import { useAuth } from "../auth/AuthContext";
 import { Alert } from "../components/Alert";
 import { ConfirmDialog } from "../components/Dialogs";
 import { Field } from "../components/Field";
-import { DesktopSection } from "../desktop/DesktopSection";
-import { isDesktop } from "../desktop";
 import { errorText, useLoad } from "../hooks";
 import { moderationErrorText } from "../moderation/errors";
 import { describeEntry } from "../moderation/log";
@@ -369,7 +367,6 @@ export function SettingsPage() {
         <p className="muted">Tu rol: {ROLE_LABEL[server.role]}</p>
       </header>
       <GeneralSection key={server.id} server={server} />
-      {isDesktop() && <DesktopSection />}
       {hasRole(server.role, "Admin") && <InvitesSection serverId={server.id} />}
       <MembersSection server={server} onModerated={() => setVersion((v) => v + 1)} />
       {hasRole(server.role, "Admin") && <BansSection serverId={server.id} version={version} onLifted={() => setVersion((v) => v + 1)} />}

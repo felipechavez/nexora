@@ -6,6 +6,7 @@ import { useAuth } from "../auth/AuthContext";
 import { UnreadProvider, useUnread } from "../chat/UnreadContext";
 import { formatCount, serverTotals } from "../chat/unread";
 import { Alert } from "../components/Alert";
+import { Avatar } from "../components/Avatar";
 import { NameDialog } from "../components/Dialogs";
 import { LogoutIcon } from "../components/icons";
 import { useLoad } from "../hooks";
@@ -51,7 +52,7 @@ function RailServer({ server }: { server: Server }) {
 
 /** Carcasa de la app autenticada: columna de servidores y contenido de la ruta. */
 function Shell() {
-  const { user, logout } = useAuth();
+  const { user, logout, updateUser } = useAuth();
   const { status } = useRealtime();
   const [notice, setNotice] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -92,6 +93,10 @@ function Shell() {
     const server = serversRef.find((s) => s.id === serverId);
     if (server && userId === user?.id && server.role !== role) value.upsert({ ...server, role });
   });
+  // El evento no lleva el correo: updateUser fusiona solo nombre y avatar. También llega a las otras pestañas del propio usuario.
+  useRealtimeEvent("UserUpdated", ({ userId, displayName, avatarId }) => {
+    if (userId === user?.id) updateUser({ displayName, avatarId });
+  });
   // Tras una reconexión puede haber cambiado la lista de servidores (expulsiones, borrados).
   useRealtimeEvent("Ready", ({ reconnected }) => {
     if (reconnected) reload();
@@ -113,7 +118,9 @@ function Shell() {
                 </ul>
                 <button type="button" className="rail-item add" aria-label="Crear servidor" title="Crear servidor" onClick={() => setCreating(true)}>+</button>
                 <div className="rail-user">
-                  <span className="avatar" title={user?.displayName} aria-hidden="true">{user?.displayName.charAt(0).toUpperCase()}</span>
+                  <NavLink to="/settings" className="rail-profile" aria-label="Configuración de usuario" title="Configuración de usuario">
+                    {user && <Avatar className="avatar" userId={user.id} avatarId={user.avatarId} name={user.displayName} />}
+                  </NavLink>
                   <span className="visually-hidden">Sesión de {user?.displayName}</span>
                   <button
                     type="button"

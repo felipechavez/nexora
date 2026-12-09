@@ -2,6 +2,7 @@ import { useState } from "react";
 import { moderationApi } from "../api/client";
 import type { Role, VoiceParticipant } from "../api/types";
 import { Alert } from "../components/Alert";
+import { Avatar } from "../components/Avatar";
 import { moderationErrorText } from "../moderation/errors";
 import { canModerate } from "../moderation/permissions";
 import type { EncryptionStatus } from "./e2ee";
@@ -43,7 +44,7 @@ function SpeakingBars() {
 }
 
 /** Quién está en un canal de voz, con silencio, ensordecido e indicador de quién habla. */
-export function VoiceParticipants({ channelName, participants, speaking, currentUserId, onWatch, moderation, encryption }: {
+export function VoiceParticipants({ channelName, participants, speaking, currentUserId, onWatch, moderation, encryption, profileOf }: {
   channelName: string;
   participants: readonly VoiceParticipant[];
   speaking: ReadonlySet<string>;
@@ -54,6 +55,8 @@ export function VoiceParticipants({ channelName, participants, speaking, current
   moderation?: VoiceModeration;
   /** Estado de cifrado por userId; solo si estás dentro de un canal e2ee. */
   encryption?: Readonly<Record<string, EncryptionStatus>>;
+  /** Nombre y avatar actuales de un usuario (de la lista de miembros); sin él, se usa el del estado de voz. */
+  profileOf?: (userId: string) => { displayName: string; avatarId: string | null } | undefined;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,40 +81,43 @@ export function VoiceParticipants({ channelName, participants, speaking, current
       <ul className="voice-participants" aria-label={`Participantes en ${channelName}`}>
         {participants.map((p) => {
           const talking = speaking.has(p.userId) && !p.selfMute && !p.selfDeaf && !p.serverMuted;
+          const profile = profileOf?.(p.userId);
+          // El nombre de los miembros manda: el del estado de voz se fija al unirse y queda desfasado tras un renombrado.
+          const name = profile?.displayName ?? p.displayName;
           const role = moderation?.roleOf(p.userId);
           const canMod = !!moderation && !!role && canModerate(moderation.actor, { id: p.userId, role });
           return (
             <li key={p.userId} data-testid="voice-participant" data-speaking={talking ? "true" : "false"}>
-              <span className={`avatar small${talking ? " speaking" : ""}`} aria-hidden="true">{p.displayName.charAt(0).toUpperCase()}</span>
+              <Avatar className={`avatar small${talking ? " speaking" : ""}`} userId={p.userId} avatarId={profile?.avatarId} name={name} />
               <span className="voice-who">
-                <span className="voice-name">{p.displayName}{p.userId === currentUserId ? " (tú)" : ""}</span>
+                <span className="voice-name">{name}{p.userId === currentUserId ? " (tú)" : ""}</span>
                 <span className="voice-state" aria-hidden="true">{stateText(p, talking)}</span>
               </span>
               {talking && <span className="visually-hidden">Hablando</span>}
-              {encryption && <EncryptionMark status={encryption[p.userId]} name={p.displayName} />}
+              {encryption && <EncryptionMark status={encryption[p.userId]} name={name} />}
               {p.screenSharing && <span className="live-badge" data-testid="live-badge">En vivo</span>}
               {p.screenSharing && p.userId !== currentUserId && onWatch && (
-                <button type="button" className="icon" aria-label={`Ver la transmisión de ${p.displayName}`} onClick={() => onWatch(p.userId)}>Ver</button>
+                <button type="button" className="icon" aria-label={`Ver la transmisión de ${name}`} onClick={() => onWatch(p.userId)}>Ver</button>
               )}
               {p.serverMuted && <ServerMutedIcon />}
               {p.selfDeaf ? <DeafenedIcon /> : p.selfMute ? <MutedIcon /> : null}
               {talking && <SpeakingBars />}
               {canMod && (
-                <span className="voice-mod" role="group" aria-label={`Moderar a ${p.displayName}`}>
+                <span className="voice-mod" role="group" aria-label={`Moderar a ${name}`}>
                   <button
                     type="button"
                     className="icon"
                     disabled={busy !== null}
-                    aria-label={p.serverMuted ? `Quitar silencio de servidor a ${p.displayName}` : `Silenciar a ${p.displayName} en el servidor`}
+                    aria-label={p.serverMuted ? `Quitar silencio de servidor a ${name}` : `Silenciar a ${name} en el servidor`}
                     onClick={() => void act(p.userId, p.serverMuted ? "unmute" : "mute")}
                   >
                     {p.serverMuted ? "Quitar silencio" : "Silenciar en el servidor"}
                   </button>
-                  <button type="button" className="icon" disabled={busy !== null} aria-label={`Desconectar a ${p.displayName} de la voz`} onClick={() => void act(p.userId, "disconnect")}>
+                  <button type="button" className="icon" disabled={busy !== null} aria-label={`Desconectar a ${name} de la voz`} onClick={() => void act(p.userId, "disconnect")}>
                     Desconectar
                   </button>
                   {p.screenSharing && (
-                    <button type="button" className="icon" disabled={busy !== null} aria-label={`Cortar la pantalla de ${p.displayName}`} onClick={() => void act(p.userId, "stop-screen")}>
+                    <button type="button" className="icon" disabled={busy !== null} aria-label={`Cortar la pantalla de ${name}`} onClick={() => void act(p.userId, "stop-screen")}>
                       Cortar pantalla
                     </button>
                   )}

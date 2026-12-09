@@ -50,14 +50,17 @@ export function DesktopSection() {
   return (
     <section aria-labelledby="desktop-title" data-testid="desktop-settings">
       <h2 id="desktop-title">Aplicación de escritorio</h2>
-      <div className="field">
+      <div className="field field-check">
         <label>
           <input type="checkbox" checked={settings.pttEnabled} onChange={(e) => void update({ pttEnabled: e.target.checked })} />{" "}
           Push-to-talk (el micrófono solo transmite mientras mantienes el atajo)
         </label>
-        <p className="hint">
-          Atajo: <strong>{shortcutLabel(settings.pttShortcut)}</strong>{" "}
-          <button type="button" className="secondary" onClick={() => { setError(null); setCapturing((c) => !c); }}>
+        <p className="hint shortcut-row">
+          <span>Atajo:</span>
+          <span className="shortcut-keys">
+            {shortcutLabel(settings.pttShortcut).split(" + ").map((key, i) => <kbd key={i}>{key}</kbd>)}
+          </span>
+          <button type="button" className="secondary small" onClick={() => { setError(null); setCapturing((c) => !c); }}>
             {capturing ? "Pulsa el atajo (Esc para cancelar)…" : "Cambiar atajo"}
           </button>
         </p>
@@ -65,20 +68,20 @@ export function DesktopSection() {
           <p className="field-error" role="alert">No se pudo registrar el atajo: puede que otra aplicación lo use. Elige otro.</p>
         )}
       </div>
-      <div className="field">
+      <div className="field field-check">
         <label>
           <input type="checkbox" checked={settings.notifyMentions} onChange={(e) => void update({ notifyMentions: e.target.checked })} />{" "}
           Notificar cuando me mencionan (con la ventana sin foco)
         </label>
       </div>
-      <div className="field">
+      <div className="field field-check">
         <label>
           <input type="checkbox" checked={settings.notifyAll} onChange={(e) => void update({ notifyAll: e.target.checked })} />{" "}
           Notificar cualquier mensaje nuevo
         </label>
         <p className="hint">Las notificaciones no incluyen el texto del mensaje.</p>
       </div>
-      <div className="field">
+      <div className="field field-check">
         <label>
           <input type="checkbox" checked={settings.autostart} onChange={(e) => void update({ autostart: e.target.checked })} />{" "}
           Iniciar Nexora con el sistema (arranca minimizado en la bandeja)

@@ -2,7 +2,7 @@ import { ApiError } from "./errors";
 import { request } from "./http";
 import { setAccessToken } from "./session";
 import type {
-  AuthResponse, Ban, Channel, ChannelType, DownloadTarget, Invite, Member, Message, MessagePage, ModerationPage, Role, Server, UnreadCount, UploadTarget, VoiceChannelSnapshot, VoiceGrant,
+  AuthResponse, AvatarUrl, Ban, Channel, ChannelType, DownloadTarget, Invite, Member, Message, MessagePage, ModerationPage, Role, Server, UnreadCount, UploadTarget, User, VoiceChannelSnapshot, VoiceGrant,
 } from "./types";
 
 function startSession(auth: AuthResponse): AuthResponse {
@@ -36,6 +36,35 @@ export const authApi = {
       // Un fallo de red o un 5xx se propaga: la cookie de refresh puede seguir viva.
       if (!(error instanceof ApiError) || error.status !== 401) throw error;
     }
+    setAccessToken(null);
+  },
+};
+
+export const accountApi = {
+  /** Nombre visible. Responde con el usuario completo. */
+  updateProfile: (displayName: string) => request<User>("/api/me", { method: "PATCH", body: { displayName } }),
+  changeEmail: (email: string, currentPassword: string) =>
+    request<User>("/api/me/email", { method: "PUT", body: { email, currentPassword } }),
+  /** Cambia la contraseña: las demás sesiones caen y esta recibe un access token nuevo (el anterior ya no vale). */
+  async changePassword(currentPassword: string, newPassword: string): Promise<AuthResponse> {
+    return startSession(
+      await request<AuthResponse>("/api/auth/password", {
+        method: "POST", body: { currentPassword, newPassword }, credentials: true,
+      }),
+    );
+  },
+  /** La imagen viaja sin envolver, con su Content-Type (PNG, JPEG o WebP). */
+  uploadAvatar: (image: Blob) => request<User>("/api/me/avatar", { method: "PUT", body: image }),
+  removeAvatar: () => request<User>("/api/me/avatar", { method: "DELETE" }),
+  /** URL prefirmada del avatar de un usuario (uno mismo o un compañero); 404 si no hay o no se puede ver. */
+  avatarUrl: (userId: string) => request<AvatarUrl>(`/api/users/${userId}/avatar`),
+  /** Cierra todas las sesiones, la actual incluida. */
+  async logoutAll(): Promise<void> {
+    await request<void>("/api/auth/logout-all", { method: "POST", credentials: true });
+    setAccessToken(null);
+  },
+  async deleteAccount(password: string, confirmation: string): Promise<void> {
+    await request<void>("/api/auth/delete-account", { method: "POST", body: { password, confirmation }, credentials: true });
     setAccessToken(null);
   },
 };

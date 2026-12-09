@@ -98,6 +98,7 @@ export function ChatChannel({ serverId, channel, members, canModerate }: Props) 
   useRealtimeEvent("MessageUpdated", (e) => {
     if (e.serverId === serverId && e.message.channelId === channel.id) dispatch({ type: "updated", message: e.message });
   });
+  useRealtimeEvent("UserUpdated", (e) => dispatch({ type: "renamed", userId: e.userId, displayName: e.displayName }));
   useRealtimeEvent("MessageDeleted", (e) => {
     if (e.serverId === serverId && e.channelId === channel.id) dispatch({ type: "deleted", messageId: e.messageId });
   });

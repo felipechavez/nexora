@@ -12,6 +12,13 @@ const lostListeners = new Set<() => void>();
 export const REFRESH_LOCK = "nexora-refresh";
 export const REFRESH_TIMEOUT_MS = 10_000;
 
+/** El servidor rechazó el token en vigor (p. ej. cambió el stamp): el siguiente token de tiempo real se renueva sí o sí. */
+let tokenStale = false;
+
+export function markAccessTokenStale(): void {
+  tokenStale = true;
+}
+
 export function getAccessToken(): string | null {
   return accessToken;
 }
@@ -97,10 +104,13 @@ export function tokenExpiry(token: string): number | null {
 export async function getRealtimeToken(): Promise<string> {
   const current = accessToken;
   const expiry = current ? tokenExpiry(current) : null;
-  if (current && (expiry === null || expiry - Date.now() > TOKEN_EXPIRY_MARGIN_MS)) return current;
+  if (current && !tokenStale && (expiry === null || expiry - Date.now() > TOKEN_EXPIRY_MARGIN_MS)) return current;
   try {
-    return (await refreshSession()).accessToken;
+    const token = (await refreshSession()).accessToken;
+    tokenStale = false;
+    return token;
   } catch (error) {
+    // Un fallo de red o 5xx deja el token marcado como obsoleto: el siguiente intento vuelve a refrescar.
     if (error instanceof ApiError && error.status === 401) notifySessionLost();
     throw error;
   }
@@ -119,6 +129,7 @@ export async function restoreSession(): Promise<User | null> {
 /** Solo para pruebas: reinicia el estado del módulo. */
 export function resetSessionForTests(): void {
   accessToken = null;
+  tokenStale = false;
   inflightRefresh = null;
   lostListeners.clear();
 }

@@ -62,12 +62,22 @@ export function applyLatestPage(list: MessageList, page: MessagePage): MessageLi
   return { items: mergeById(list.items, page.items), hasMore: reachesFurther ? page.hasMore : list.hasMore };
 }
 
+/** Cambia el nombre de autor en todos los mensajes del usuario (renombrado en vivo). Sin coincidencias, la misma lista. */
+export function renameAuthor(list: MessageList, userId: string, displayName: string): MessageList {
+  if (!list.items.some((m) => m.author.id === userId && m.author.displayName !== displayName)) return list;
+  return {
+    ...list,
+    items: list.items.map((m) => (m.author.id === userId ? { ...m, author: { ...m.author, displayName } } : m)),
+  };
+}
+
 export type ListAction =
   | { type: "latest"; page: MessagePage }
   | { type: "older"; page: MessagePage }
   | { type: "created"; message: Message }
   | { type: "updated"; message: Message }
-  | { type: "deleted"; messageId: string };
+  | { type: "deleted"; messageId: string }
+  | { type: "renamed"; userId: string; displayName: string };
 
 export function listReducer(list: MessageList, action: ListAction): MessageList {
   switch (action.type) {
@@ -76,6 +86,7 @@ export function listReducer(list: MessageList, action: ListAction): MessageList 
     case "created": return upsertMessage(list, action.message);
     case "updated": return updateMessage(list, action.message);
     case "deleted": return markDeleted(list, action.messageId);
+    case "renamed": return renameAuthor(list, action.userId, action.displayName);
   }
 }
 

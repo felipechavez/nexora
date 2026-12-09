@@ -1,5 +1,7 @@
 import type { HubConnection } from "@microsoft/signalr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getAccessToken, onSessionLost, resetSessionForTests, setAccessToken } from "../api/session";
+import { json, removeLocks } from "../testing/fakeApi";
 import { RealtimeClient } from "./client";
 
 /** HubConnection simulada: guarda los manejadores para dispararlos a mano. */
@@ -10,6 +12,7 @@ class FakeHub {
   onReconnected: (() => void) | null = null;
   starts = 0;
   failStarts = 0;
+  failWith: unknown = new Error("sin conexión");
   stopped = false;
   invoked: unknown[][] = [];
 
@@ -19,7 +22,7 @@ class FakeHub {
   onreconnected(cb: () => void) { this.onReconnected = cb; }
   async start() {
     this.starts++;
-    if (this.failStarts > 0) { this.failStarts--; throw new Error("sin conexión"); }
+    if (this.failStarts > 0) { this.failStarts--; throw this.failWith; }
   }
   async stop() { this.stopped = true; }
   async invoke(...args: unknown[]) { this.invoked.push(args); }
@@ -169,5 +172,107 @@ describe("RealtimeClient", () => {
     hub.emit("Ready", { serverIds: [] });
     client.typing("s", "c");
     expect(hub.invoked).toEqual([["Typing", "s", "c"]]);
+  });
+
+  describe("401 al negociar (el stamp de la sesión cambió)", () => {
+    /** Error que SignalR lanza cuando la negociación responde 401. */
+    const unauthorized = Object.assign(new Error("Unauthorized"), { statusCode: 401 });
+
+    beforeEach(() => {
+      resetSessionForTests();
+      removeLocks();
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("fuerza un refresh una sola vez y reconecta de inmediato con el token nuevo", async () => {
+      const refresh = vi.fn(async () => json({ accessToken: "nuevo", expiresIn: 900, user: { id: "u1", displayName: "Ana", email: "ana@example.com", avatarId: null } }));
+      vi.stubGlobal("fetch", refresh);
+      setAccessToken("viejo");
+      const lost = vi.fn();
+      onSessionLost(lost);
+      const hub = new FakeHub();
+      hub.failStarts = 1;
+      hub.failWith = unauthorized;
+      const client = new RealtimeClient(() => hub as unknown as HubConnection);
+
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(getAccessToken()).toBe("nuevo");
+      expect(hub.starts).toBe(2); // sin esperar el backoff
+      expect(lost).not.toHaveBeenCalled();
+    });
+
+    it("si el refresh es rechazado con 401 cierra la sesión y no reintenta", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => json({ title: "Sesión no válida" }, 401)));
+      setAccessToken("viejo");
+      const lost = vi.fn();
+      onSessionLost(lost);
+      const hub = new FakeHub();
+      hub.failStarts = 10;
+      hub.failWith = unauthorized;
+      const client = new RealtimeClient(() => hub as unknown as HubConnection);
+
+      client.start();
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(getAccessToken()).toBeNull();
+      expect(hub.starts).toBe(1);
+    });
+
+    it("si tras refrescar vuelve a dar 401 cierra la sesión: un solo refresh y sin bucle", async () => {
+      const onUnauthorized = vi.fn(async () => "refreshed" as const);
+      const lost = vi.fn();
+      onSessionLost(lost);
+      const hub = new FakeHub();
+      hub.failStarts = 10;
+      hub.failWith = unauthorized;
+      const client = new RealtimeClient(() => hub as unknown as HubConnection, onUnauthorized);
+
+      client.start();
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+      expect(hub.starts).toBe(2);
+      expect(lost).toHaveBeenCalledTimes(1);
+    });
+
+    it("si el refresh forzado falla por red, reintenta con espera y vuelve a refrescar en el siguiente 401", async () => {
+      const outcomes = ["failed", "refreshed"] as const;
+      const onUnauthorized = vi.fn(async () => outcomes[Math.min(onUnauthorized.mock.calls.length - 1, 1)]!);
+      const lost = vi.fn();
+      onSessionLost(lost);
+      const hub = new FakeHub();
+      hub.failStarts = 2;
+      hub.failWith = unauthorized;
+      const client = new RealtimeClient(() => hub as unknown as HubConnection, onUnauthorized);
+
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(hub.starts).toBe(1); // sin reintento inmediato tras el fallo transitorio
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(onUnauthorized).toHaveBeenCalledTimes(2);
+      expect(hub.starts).toBe(3); // el segundo refresh sí reintenta de inmediato y conecta
+      expect(lost).not.toHaveBeenCalled();
+    });
+
+    it("un fallo de red al refrescar no cierra la sesión: se sigue reintentando", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+      setAccessToken("viejo");
+      const lost = vi.fn();
+      onSessionLost(lost);
+      const hub = new FakeHub();
+      hub.failStarts = 1;
+      hub.failWith = unauthorized;
+      const client = new RealtimeClient(() => hub as unknown as HubConnection);
+
+      client.start();
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(lost).not.toHaveBeenCalled();
+      expect(hub.starts).toBeGreaterThan(1);
+    });
   });
 });

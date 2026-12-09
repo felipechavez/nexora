@@ -17,6 +17,8 @@ export interface HubEvents {
   ServerDeleted: { serverId: string };
   /** Estado completo del canal de voz, no un delta. */
   VoiceStateChanged: VoiceChannelSnapshot & { serverId: string };
+  /** Cambio de nombre o de avatar de un usuario (o su borrado: «Usuario eliminado», `avatarId` null). No trae el correo. */
+  UserUpdated: { userId: string; displayName: string; avatarId: string | null };
 }
 
 /** `Ready` lo emite el cliente al recibir el de la API; `reconnected` es true si ya hubo una conexión previa. */
@@ -26,5 +28,5 @@ export interface ClientEvents extends HubEvents {
 
 export const HUB_EVENT_NAMES: (keyof HubEvents)[] = [
   "MessageCreated", "MessageUpdated", "MessageDeleted", "Typing", "PresenceChanged",
-  "ChannelCreated", "ChannelUpdated", "ChannelDeleted", "MemberJoined", "MemberLeft", "MemberRoleChanged", "ServerDeleted", "VoiceStateChanged",
+  "ChannelCreated", "ChannelUpdated", "ChannelDeleted", "MemberJoined", "MemberLeft", "MemberRoleChanged", "ServerDeleted", "VoiceStateChanged", "UserUpdated",
 ];

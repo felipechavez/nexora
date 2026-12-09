@@ -1,5 +1,7 @@
 import type { HubConnection } from "@microsoft/signalr";
-import { createHubConnection } from "./hub";
+import { ApiError } from "../api/errors";
+import { notifySessionLost, refreshSession } from "../api/session";
+import { createHubConnection, isUnauthorized } from "./hub";
 import { HUB_EVENT_NAMES, type ClientEvents } from "./events";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
@@ -16,6 +18,23 @@ const RETRY_MAX_MS = 15_000;
 /** Una conexión que aguanta este tiempo se considera sana: el backoff vuelve a empezar. */
 export const STABLE_AFTER_MS = 10_000;
 
+/** Resultado del refresh forzado por un 401: renovada, sesión perdida (401 del refresh) o fallo transitorio (red o 5xx). */
+export type UnauthorizedOutcome = "refreshed" | "lost" | "failed";
+
+/** Renueva la sesión tras un 401 al negociar. Si el refresh es rechazado con 401 la sesión se da por perdida. */
+async function refreshAfterUnauthorized(): Promise<UnauthorizedOutcome> {
+  try {
+    await refreshSession();
+    return "refreshed";
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      notifySessionLost();
+      return "lost";
+    }
+    return "failed";
+  }
+}
+
 /** Una conexión SignalR con bus de eventos y estado. La crea y destruye el proveedor de tiempo real. */
 export class RealtimeClient {
   private connection: HubConnection | null = null;
@@ -24,11 +43,16 @@ export class RealtimeClient {
   private state: ConnectionState = { status: "connecting", ready: false };
   private closes = 0;
   private readySince: number | null = null;
+  /** Ya se refrescó la sesión por un 401 sin que la conexión llegara a abrirse: un segundo 401 seguido cierra la sesión. */
+  private refreshedFor401 = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly handlers = new Map<string, Set<(payload: never) => void>>();
   private readonly stateListeners = new Set<(state: ConnectionState) => void>();
 
-  constructor(private readonly factory: () => HubConnection = createHubConnection) {}
+  constructor(
+    private readonly factory: () => HubConnection = createHubConnection,
+    private readonly onUnauthorized: () => Promise<UnauthorizedOutcome> = refreshAfterUnauthorized,
+  ) {}
 
   getState(): ConnectionState {
     return this.state;
@@ -106,10 +130,27 @@ export class RealtimeClient {
       }
       try {
         await connection.start();
+        this.refreshedFor401 = false;
         return;
-      } catch {
+      } catch (error) {
         if (this.stopped) return;
         this.setState({ status: "reconnecting", ready: false });
+        if (isUnauthorized(error, connection)) {
+          // El token puede seguir vigente por su `exp` pero no por el stamp: se fuerza un refresh. Si ya se refrescó y
+          // la conexión no llegó a abrirse, un segundo 401 seguido significa sesión perdida.
+          if (this.refreshedFor401) {
+            notifySessionLost();
+            return;
+          }
+          const outcome = await this.onUnauthorized();
+          if (outcome === "lost" || this.stopped) return;
+          if (outcome === "refreshed") {
+            this.refreshedFor401 = true;
+            wait = 0;
+            continue;
+          }
+          // Fallo de red o 5xx: no cuenta como «ya refrescado»; sigue el backoff y el siguiente 401 vuelve a intentarlo.
+        }
         wait = wait === 0 ? RETRY_START_MS : Math.min(wait * 2, RETRY_MAX_MS);
       }
     }

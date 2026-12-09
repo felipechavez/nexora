@@ -1,5 +1,6 @@
 import { useState, type KeyboardEvent } from "react";
 import type { Member, Message } from "../api/types";
+import { Avatar } from "../components/Avatar";
 import { errorText } from "../hooks";
 import { AttachmentView } from "./AttachmentView";
 import { timeLabel } from "./format";
@@ -87,7 +88,10 @@ export function MessageItem({ serverId, message, grouped, members, userId, canMo
   const canDelete = mine || canModerate;
   return (
     <li className={`message${grouped ? " grouped" : ""}`} data-message-id={message.id}>
-      {!grouped && <span className="message-avatar" aria-hidden="true">{message.author.displayName.charAt(0).toUpperCase()}</span>}
+      {!grouped && (
+        // Los ex-miembros no están en la lista: se quedan con la inicial.
+        <Avatar className="message-avatar" userId={message.author.id} avatarId={members.find((m) => m.userId === message.author.id)?.avatarId} name={message.author.displayName} />
+      )}
       <div className="message-main">
         {!grouped && (
           <div className="message-head">

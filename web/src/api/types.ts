@@ -5,6 +5,12 @@ export interface User {
   id: string;
   displayName: string;
   email: string;
+  avatarId: string | null;
+}
+
+export interface AvatarUrl {
+  url: string;
+  expiresAt: string;
 }
 
 export interface AuthResponse {
@@ -33,6 +39,7 @@ export interface Channel {
 export interface Member {
   userId: string;
   displayName: string;
+  avatarId: string | null;
   role: Role;
   joinedAt: string;
   /** Presencia. Puede faltar en miembros recibidos por eventos que no la incluyen. */

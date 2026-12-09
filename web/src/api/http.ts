@@ -3,6 +3,7 @@ import { getAccessToken, notifySessionLost, refreshSession } from "./session";
 
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  /** Objeto JSON o, para subir un archivo, un `Blob` que se envía tal cual con su propio Content-Type. */
   body?: unknown;
   /** Envía el access token y reintenta tras un 401. Por defecto true. */
   authenticated?: boolean;
@@ -17,7 +18,9 @@ export const REQUEST_TIMEOUT_MS = 20_000;
 
 async function send(path: string, options: RequestOptions, token: string | null): Promise<Response> {
   const headers: Record<string, string> = {};
-  if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  const raw = options.body instanceof Blob;
+  if (raw) headers["Content-Type"] = (options.body as Blob).type || "application/octet-stream";
+  else if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
   // Sin tope, un servidor que no responde dejaría colgado un «Enviando…» o un diálogo ocupado.
   const controller = new AbortController();
@@ -27,7 +30,7 @@ async function send(path: string, options: RequestOptions, token: string | null)
       signal: controller.signal,
       method: options.method ?? "GET",
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.body === undefined ? undefined : raw ? (options.body as Blob) : JSON.stringify(options.body),
       credentials: options.credentials ? "include" : "same-origin",
     });
   } catch {

@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent, type RefObject } from "react";
 import type { Member, Role } from "../api/types";
 import { groupMembers } from "../chat/members";
 import { Alert } from "../components/Alert";
+import { Avatar } from "../components/Avatar";
 import { CloseIcon } from "../components/icons";
 import { canModerate } from "../moderation/permissions";
 import type { MemberModerationAction } from "../moderation/MemberModerationDialog";
@@ -15,7 +16,7 @@ function MemberRow({ member, actor, onAction }: { member: Member; actor: Actor; 
   return (
     <li className={`member-row${member.online ? "" : " offline"}`}>
       <span className="member-avatar-wrap">
-        <span className="member-avatar" aria-hidden="true">{member.displayName.charAt(0).toUpperCase()}</span>
+        <Avatar className="member-avatar" userId={member.userId} avatarId={member.avatarId} name={member.displayName} />
         <span className={`presence ${member.online ? "online" : "offline"}`} role="img" aria-label={status} title={status} />
       </span>
       <span className="member-name" title={member.displayName}>{member.displayName}</span>

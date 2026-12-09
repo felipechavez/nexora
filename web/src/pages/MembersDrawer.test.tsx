@@ -1,13 +1,18 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Member } from "../api/types";
+import { clearAvatarCache } from "../profile/avatarCache";
 import { MembersDrawer } from "./MembersDrawer";
 import { MEMBERS_DRAWER_ID, useMembersOpen } from "./membersOpen";
 
 function member(displayName: string, over: Partial<Member> = {}): Member {
-  return { userId: `id-${displayName}`, displayName, role: "Member", joinedAt: "2026-01-01T00:00:00Z", online: false, ...over };
+  return { userId: `id-${displayName}`, displayName, avatarId: null, role: "Member", joinedAt: "2026-01-01T00:00:00Z", online: false, ...over };
 }
+
+vi.mock("../api/client", () => ({
+  accountApi: { avatarUrl: vi.fn(async () => ({ url: "https://s3.example.com/ana.webp", expiresAt: new Date(Date.now() + 3_600_000).toISOString() })) },
+}));
 
 const members = [
   member("Ana", { online: true, role: "Owner" }),
@@ -17,7 +22,10 @@ const members = [
 ];
 const actor = { id: "id-Ana", role: "Owner" as const };
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  localStorage.clear();
+  clearAvatarCache();
+});
 afterEach(cleanup);
 
 describe("useMembersOpen", () => {
@@ -111,5 +119,16 @@ describe("MembersDrawer", () => {
     expect(screen.getByRole("button", { name: "Expulsar a Zoe" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Vetar a Zoe" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Vetar a Ana" })).toBeNull();
+  });
+
+  it("un miembro con avatar muestra la imagen y el que no la tiene, su inicial; la presencia sigue accesible", async () => {
+    const withAvatar = [member("Ana", { online: true, avatarId: "a1" }), member("Zoe")];
+    const { container } = render(<MembersDrawer members={withAvatar} actor={actor} onAction={vi.fn()} onClose={vi.fn()} returnFocus={{ current: null }} />);
+    await waitFor(() => expect(container.querySelectorAll("img.avatar-img")).toHaveLength(1));
+    expect(container.querySelector("img.avatar-img")?.getAttribute("src")).toBe("https://s3.example.com/ana.webp");
+    const rows = container.querySelectorAll(".member-row");
+    expect(rows[1]?.querySelector(".member-avatar")?.textContent).toBe("Z");
+    expect(within(rows[0] as HTMLElement).getByRole("img", { name: "En línea" })).toBeTruthy();
+    expect(container.querySelector(".member-avatar-wrap .member-avatar")?.getAttribute("aria-hidden")).toBe("true");
   });
 });

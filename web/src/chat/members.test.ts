@@ -3,7 +3,7 @@ import type { Member } from "../api/types";
 import { groupMembers, normalize } from "./members";
 
 function member(displayName: string, online?: boolean): Member {
-  return { userId: `id-${displayName}`, displayName, role: "Member", joinedAt: "2026-01-01T00:00:00Z", online };
+  return { userId: `id-${displayName}`, displayName, avatarId: null, role: "Member", joinedAt: "2026-01-01T00:00:00Z", online };
 }
 
 const names = (members: Member[]) => members.map((m) => m.displayName);

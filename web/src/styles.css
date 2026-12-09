@@ -211,6 +211,8 @@ button.icon {
   display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 50%;
   background: var(--accent); color: var(--accent-contrast); font-weight: 700;
 }
+/* La imagen del avatar rellena el círculo sin recortar el contenedor: el punto de presencia sobresale de él. */
+.avatar-img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 .avatar.small { width: 1.75rem; height: 1.75rem; font-size: 0.8rem; flex: none; }
 
 /* 6. Servidor y barra lateral */
@@ -323,6 +325,27 @@ button.icon {
 .settings { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
 .settings section { background: var(--bg-sidebar); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 1rem 1.25rem; margin-top: 1rem; }
 .danger-zone { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+/* Configuración de usuario: menú lateral de secciones y avatar editable. */
+.settings.user-settings { max-width: 60rem; }
+.user-settings-body { display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 1.5rem; align-items: start; margin-top: 1rem; }
+.user-settings-nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+.user-settings-nav a { display: block; padding: 0.5rem 0.75rem; border-radius: var(--r-md); color: var(--muted); text-decoration: none; }
+.user-settings-nav a:hover { background: var(--surface-3); color: var(--text); }
+.user-settings-nav a[aria-current="page"] { background: var(--surface-4); color: var(--text); font-weight: 600; }
+.user-settings-content section:first-child { margin-top: 0; }
+.user-settings-content form { margin-top: 1rem; }
+.avatar-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+.avatar-preview canvas, .avatar.big { width: 6rem; height: 6rem; border-radius: 50%; }
+.avatar.big { font-size: 2.5rem; }
+.avatar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.avatar-actions .hint, .avatar-actions .alert { flex: 1 1 100%; margin: 0; }
+.owned-servers { margin: 0 0 1rem; padding-left: 1.25rem; }
+.rail-profile { display: grid; place-items: center; border-radius: 50%; text-decoration: none; }
+.rail-profile[aria-current="page"] .avatar { box-shadow: 0 0 0 2px var(--bg-main), 0 0 0 4px var(--accent); }
+@media (max-width: 40rem) {
+  .user-settings-body { grid-template-columns: 1fr; }
+  .user-settings-nav ul { flex-direction: row; flex-wrap: wrap; }
+}
 .invites li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.6rem 0; border-top: 1px solid var(--border); }
 .invites input { flex: 1 1 14rem; min-width: 0; }
 .invites .meta { flex: 1 1 100%; color: var(--muted); font-size: 0.85rem; }
@@ -595,7 +618,19 @@ button.notify { width: 100%; margin-top: 1rem; font-size: 0.8rem; }
 .e2ee-lock, .e2ee-warning { display: inline-flex; vertical-align: middle; margin-left: 0.25rem; }
 .e2ee-lock { color: var(--muted); }
 .e2ee-warning { color: var(--danger); }
-.field-check label { display: flex; align-items: flex-start; gap: 0.4rem; }
+.field-check label { display: flex; align-items: flex-start; gap: 0.5rem; line-height: 1.4; }
+/* El `input` global fija min-height y padding de campo de texto: sin este reinicio el checkbox ocupa una línea propia y desplaza la etiqueta. */
+.field-check input[type="checkbox"] {
+  flex: none; width: 1rem; height: 1rem; min-height: 0; padding: 0; margin: 0.2rem 0 0; accent-color: var(--accent);
+}
+.field-check .hint, .field-check .field-error { padding-left: 1.5rem; }
+.shortcut-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.shortcut-keys { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
+kbd {
+  font: inherit; font-size: 0.75rem; font-weight: 600; color: var(--text); background: var(--surface-3);
+  border: 1px solid var(--border-subtle); border-radius: var(--r-sm); padding: 0.05rem 0.4rem; line-height: 1.4;
+}
+button.small { min-height: 1.75rem; padding: 0.1rem 0.6rem; font-size: 0.75rem; }
 
 /* 15. Accesibilidad */
 /* Contorno lima visible solo con teclado en todos los controles. */

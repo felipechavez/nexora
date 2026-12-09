@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLatestPage, applyOlderPage, emptyList, findSentCopy, listReducer, markDeleted, updateMessage, upsertMessage } from "./messages";
+import { applyLatestPage, applyOlderPage, emptyList, findSentCopy, listReducer, markDeleted, renameAuthor, updateMessage, upsertMessage } from "./messages";
 import { id, msg } from "./testData";
 
 const ids = (l: { items: { id: string }[] }) => l.items.map((m) => m.id);
@@ -54,5 +54,21 @@ describe("lista de mensajes", () => {
     // Un mensaje igual pero anterior al último conocido es otro envío, no este.
     expect(findSentCopy([mine], "me", "hola", id(5))).toBeUndefined();
     expect(findSentCopy([{ ...mine, deleted: true }], "me", "hola", id(4))).toBeUndefined();
+  });
+});
+
+describe("renameAuthor", () => {
+  const list = { items: [msg(1), msg(2, { author: { id: "u3", displayName: "Marta" } }), msg(3)], hasMore: false };
+
+  it("cambia el nombre de autor en todos los mensajes del usuario y no toca los demás", () => {
+    const next = listReducer(list, { type: "renamed", userId: "u2", displayName: "Luis Nuevo" });
+    expect(next.items.map((m) => m.author.displayName)).toEqual(["Luis Nuevo", "Marta", "Luis Nuevo"]);
+    expect(next.items[0]?.author.id).toBe("u2");
+    expect(next.items[1]).toBe(list.items[1]);
+  });
+
+  it("sin mensajes del usuario o con el mismo nombre devuelve la misma lista", () => {
+    expect(renameAuthor(list, "u9", "Otro")).toBe(list);
+    expect(renameAuthor(list, "u2", "Luis")).toBe(list);
   });
 });

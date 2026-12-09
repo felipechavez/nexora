@@ -8,8 +8,8 @@ import { MessageContent } from "./MessageContent";
 const ME = "11111111-1111-4111-8111-111111111111";
 const ANA = "22222222-2222-4222-8222-222222222222";
 const members: Member[] = [
-  { userId: ME, displayName: "Yo", role: "Member", joinedAt: "2026-01-01T00:00:00Z" },
-  { userId: ANA, displayName: "Ana María", role: "Member", joinedAt: "2026-01-01T00:00:00Z" },
+  { userId: ME, displayName: "Yo", avatarId: null, role: "Member", joinedAt: "2026-01-01T00:00:00Z" },
+  { userId: ANA, displayName: "Ana María", avatarId: null, role: "Member", joinedAt: "2026-01-01T00:00:00Z" },
 ];
 
 describe("menciones y enlaces", () => {
