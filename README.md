@@ -88,6 +88,30 @@ Modera quien es Admin u Owner del servidor, con la jerarquía de la expulsión: 
 
 **Si LiveKit falla al aplicar en vivo** un silencio, lo persistido manda: la petición responde 204 igualmente y el permiso se reaplica en el webhook `participant_joined` y en la reconciliación periódica (que compara el permiso real de cada participante con la tabla). El borrar mensajes ajenos ya existía (`DELETE .../messages/{messageId}`, autor o Admin+); ahora solo añade la entrada del registro.
 
+## Perfil y cuenta
+
+Todas las rutas exigen sesión (401 sin ella). Una contraseña actual errónea siempre da 400 (nunca 401, que el cliente tomaría por sesión caducada), suma un fallo de Identity y, al quinto, bloquea la cuenta; con la cuenta bloqueada se responde el mismo 400. Solo cuenta como fallo la contraseña actual errónea: un correo no válido, una contraseña nueva fuera de política o una confirmación distinta de `ELIMINAR` dan 400 sin sumar. Ni los correos ni las contraseñas se registran en logs.
+
+| Qué | Contrato |
+|---|---|
+| `PATCH /api/me` | `{displayName}` (1-32 caracteres). 200 `UserResponse`; 400 con `errors.displayName`. |
+| `PUT /api/me/email` | `{email, currentPassword}`. 200 `UserResponse`; 400 (correo no válido en `errors.email`, o contraseña errónea / cuenta bloqueada); 409 genérico si el correo ya está registrado. |
+| `POST /api/auth/password` | `{currentPassword, newPassword}`. 200 `AuthResponse` con un access token nuevo; 400 (contraseña actual errónea o `errors.newPassword` si incumple la política). Rota el `SecurityStamp`, revoca las demás sesiones (la actual conserva su cookie; sin cookie o familia activa se revocan todas y se crea una nueva) y cierra las conexiones de SignalR. |
+| `POST /api/auth/logout-all` | 204. Revoca todas las sesiones (la actual incluida), borra la cookie de refresh y cierra SignalR. |
+| `POST /api/auth/delete-account` | `{password, confirmation}` (`confirmation` debe ser `ELIMINAR`). 204; 400 (contraseña errónea o `errors.confirmation`); 409 con `servers: [{id, name}]` si es Owner de algún servidor (no se modifica nada). Anonimiza la cuenta (correo, nombre de usuario, hash y teléfono a nulo; nombre «Usuario eliminado»), la saca de sus servidores y voz, borra sus sesiones y encola su avatar para borrarlo; sus mensajes se conservan. El correo queda libre (volver a registrarlo exige invitación, como cualquier alta). |
+| `PUT /api/me/avatar` | Cuerpo: la imagen sin envolver (no multipart) con su `Content-Type`. PNG, JPEG o WebP de hasta 512 KB (`Avatars__MaxSizeBytes`); el tipo se comprueba por bytes mágicos. 200 `UserResponse`; 400 (tipo no admitido como GIF o SVG, bytes que no coinciden o cuerpo vacío); 413 si pasa del máximo. Clave `avatars/{userId:N}/{avatarId:N}` (GUID sin guiones) con un `avatarId` nuevo en cada subida; el anterior se encola para borrarlo. |
+| `DELETE /api/me/avatar` | 200 `UserResponse` con `avatarId: null`; encola la clave. |
+| `GET /api/users/{id}/avatar` | `{url, expiresAt}` con una URL S3 prefirmada (`Avatars__DownloadUrlMinutes`, 60). Solo para uno mismo o compañeros de servidor; 404 para extraños, si no hay avatar o la cuenta está borrada (sin distinguir los casos). |
+| Evento SignalR `UserUpdated` | `{userId, displayName, avatarId}` (sin correo). Lo emiten el cambio de nombre, el avatar y el borrado de cuenta; llega a los grupos de todos los servidores del usuario y, si no tiene ninguno, a sus propias conexiones. |
+
+`UserResponse`, `MemberResponse` y `MemberJoined` incluyen `avatarId` (`null` sin avatar); ninguna respuesta expone el tipo de contenido, la clave de objeto, `deletedAt` ni el `SecurityStamp`.
+
+**Política de límite `account`.** Contraseña, correo, cierre de sesiones, borrado y avatar (`PUT`/`DELETE`) comparten un límite por usuario de 10 peticiones por 60 s (`RateLimiting__AccountPermitLimit` y `RateLimiting__AccountWindowSeconds`); la 11.ª da 429. El `GET` del avatar no lo usa. Se desactiva con `RateLimiting__Enabled=false` (solo local y pruebas).
+
+**Claim `sst` y validación del JWT.** El access token lleva `sst` (hash del `SecurityStamp`) y, en cada petición, la API lo compara con la base de datos: si falta, no coincide o la cuenta está borrada, responde 401. Por eso cambiar la contraseña, cerrar todas las sesiones o borrar la cuenta invalidan al instante los access tokens anteriores, y SignalR cierra las conexiones de la instancia local en el acto y las de otras instancias en la siguiente reconciliación. El refresh de una cuenta borrada falla.
+
+**Migraciones.** `dotnet-ef` está fijado en `dotnet-tools.json` (raíz): `dotnet tool restore` y después, por ejemplo, `dotnet ef migrations add <Nombre> --project api/src/Nexora.Api`.
+
 ## API sin contenedor
 
 Necesita PostgreSQL, Redis y un almacén compatible con S3 (MinIO) accesibles, y estas variables de entorno (la clave de firma debe tener 32 bytes o más):

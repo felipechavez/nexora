@@ -67,7 +67,7 @@ ventana no la usa). Los iconos salen de `src-tauri/icons/source.png` (imagen pro
 
 ## Funciones
 
-- **Push-to-talk.** Atajo global (Ajustes > Aplicación de escritorio), por defecto `Ctrl+Alt+Mayús+Espacio`: lleva modificadores
+- **Push-to-talk.** Atajo global (Configuración de usuario > Escritorio), por defecto `Ctrl+Alt+Mayús+Espacio`: lleva modificadores
   porque un atajo global se lo quita a las demás aplicaciones, evita `Ctrl+Alt+letra` (es AltGr+letra y escribe caracteres) y
   `Ctrl+Alt+Espacio` (lo usan otras aplicaciones; en la máquina de pruebas ya estaba ocupado). Se puede usar cualquier atajo con
   modificador o una tecla F1–F24; no hay botones de ratón. Con PTT activo el micrófono está cerrado salvo mientras se mantiene el
@@ -95,7 +95,7 @@ ventana no la usa). Los iconos salen de `src-tauri/icons/source.png` (imagen pro
   desde la bandeja, se instala igualmente. Los fallos (sin red, 404, firma inválida) se anotan
   en stderr (solo el motivo) y no afectan a la app; se reintenta en el siguiente ciclo. Desactivado en desarrollo y sin clave.
   Mientras se descarga y verifica, el paquete está en memoria; no se escribe nada en disco hasta instalar.
-- **Ajustes** en `%APPDATA%\app.nexora.desktop\settings.json` (sin secretos; un archivo corrupto se ignora). El WebView2 guarda su
+- **Ajustes de escritorio** (se cambian en Configuración de usuario > Escritorio; el avatar del rail abre esa página) en `%APPDATA%\app.nexora.desktop\settings.json` (sin secretos; un archivo corrupto se ignora). El WebView2 guarda su
   perfil (cookie de sesión incluida) en `%LOCALAPPDATA%\app.nexora.desktop`.
 
 ## Publicar una versión (auto-update)
@@ -144,7 +144,7 @@ Para retirar una versión mala, vuelve a publicar un `latest.json` con una versi
 
 Con el stack local y `npm run dev` de `web/`, y `npm run dev` en `desktop/`:
 
-1. Push-to-talk con la ventana **sin foco**: activa PTT en Ajustes, entra a una sala de voz con otra persona, pasa a otra
+1. Push-to-talk con la ventana **sin foco**: activa PTT en Configuración de usuario > Escritorio, entra a una sala de voz con otra persona, pasa a otra
    aplicación y mantén el atajo: te oye solo mientras lo mantienes; el panel dice «Transmitiendo».
 2. Compartir pantalla: elige ventana y pantalla completa; prueba «Compartir con audio del sistema» (solo audio de toda la
    pantalla; el de una ventana suelta puede no estar disponible en Windows).
