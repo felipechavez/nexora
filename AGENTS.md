@@ -60,7 +60,8 @@ No uses ni propongas `--no-verify`, ni cambies `core.hooksPath`. Si modificas lo
 |---|---|---|
 | `explorador` | Haiku | Busca y lee archivos. No modifica nada |
 | `implementador` | Sonnet, esfuerzo medio | Escribe código y ejecuta pruebas |
-| `supervisor` | Sonnet, esfuerzo alto | Revisa el trabajo de los otros dos. No corrige |
+| `planificador` | Opus, esfuerzo alto | Planifica con SDD y guarda en `.claude/plans/NNN-slug/`. No implementa |
+| `supervisor` | Sonnet, esfuerzo alto | Revisa el trabajo de los otros. No corrige |
 
 Flujo, coordinado por la sesión principal:
 
@@ -69,6 +70,8 @@ Flujo, coordinado por la sesión principal:
 3. `implementador` hace el cambio a partir de ese contexto.
 4. `supervisor` revisa el resultado. Pásale la petición original y los informes de ambos agentes, porque no ve sus conversaciones.
 5. Si responde `CAMBIOS REQUERIDOS`, vuelve al paso 3 con sus hallazgos. Tras dos rechazos, consulta al usuario.
+
+En modo plan es obligatorio llamar a `planificador` (un hook bloquea ExitPlanMode sin él y el agente `Plan` está denegado). En modo plan no puede escribir: devuelve los documentos y, tras aprobar el plan, se le pide que los guarde. Los planes SDD se guardan con correlativo en `.claude/plans/NNN-slug/`.
 
 Los cambios triviales no necesitan el flujo completo.
 
