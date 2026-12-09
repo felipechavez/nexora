@@ -83,6 +83,8 @@ ventana no la usa). Los iconos salen de `src-tauri/icons/source.png` (imagen pro
   otra identidad de aplicación; en el instalador usan la de Nexora.
 - **Inicio con Windows** (desactivado por defecto): clave `Run` del usuario con `--minimized`: arranca oculto en la bandeja.
   Pruébalo solo con la app instalada (en desarrollo registraría el ejecutable de `target/debug`).
+- **Menú contextual del navegador desactivado** (Atrás, Guardar como, Inspeccionar…): el clic derecho no hace nada salvo en
+  campos de texto y con texto seleccionado (cortar/copiar/pegar). Lo aplica la web (`web/src/desktop/contextMenu.ts`).
 - **Actualizaciones.** Con el updater oficial de Tauri (`tauri-plugin-updater`, versión fijada). La comprobación la hace solo Rust
   (la web no tiene los permisos del plugin): 45 s después de arrancar y cada 6 h pide `${NEXORA_APP_URL}/desktop/latest.json`. Si
   anuncia una versión mayor, descarga el instalador y verifica su firma con la clave pública fijada al compilar (y que la versión
