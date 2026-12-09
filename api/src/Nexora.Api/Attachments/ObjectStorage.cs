@@ -27,6 +27,9 @@ public interface IObjectStorage
 
     /// <summary>Borra el objeto. Es idempotente: borrar uno inexistente no falla.</summary>
     Task DeleteAsync(string key, CancellationToken ct);
+
+    /// <summary>Escribe el objeto desde la API (avatares). Sobrescribe si existe.</summary>
+    Task PutAsync(string key, string contentType, byte[] content, CancellationToken ct);
 }
 
 public sealed class S3ObjectStorage : IObjectStorage, IDisposable
@@ -145,6 +148,18 @@ public sealed class S3ObjectStorage : IObjectStorage, IDisposable
 
     public Task DeleteAsync(string key, CancellationToken ct) =>
         _internal.DeleteObjectAsync(new DeleteObjectRequest { BucketName = _options.Bucket, Key = key }, ct);
+
+    public async Task PutAsync(string key, string contentType, byte[] content, CancellationToken ct)
+    {
+        using var stream = new MemoryStream(content, writable: false);
+        await _internal.PutObjectAsync(new PutObjectRequest
+        {
+            BucketName = _options.Bucket,
+            Key = key,
+            InputStream = stream,
+            ContentType = contentType,
+        }, ct);
+    }
 
     public void Dispose()
     {

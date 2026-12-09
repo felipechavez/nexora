@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Nexora.Api.Auth;
 using Nexora.Api.Common;
 using Nexora.Api.Data;
 
@@ -50,6 +51,17 @@ public sealed class GroupReconciliationService(
         if (connections.Count == 0) return 0;
 
         var userIds = connections.Select(c => c.Value).Distinct().ToList();
+
+        // Sesiones invalidadas (cambio de contraseña, cierre de todas las sesiones, borrado de cuenta) cuya conexión vive en
+        // esta instancia: DisconnectUserAsync solo alcanza las de la instancia que atendió la petición.
+        var stamps = (await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
+                .Select(u => new { u.Id, u.SecurityStamp, u.DeletedAt }).ToListAsync(ct))
+            .ToDictionary(u => u.Id, u => u.DeletedAt is null ? u.SecurityStamp : null);
+        // Un usuario ausente de «stamps» (conexión abierta después de la lectura) no se toca: lo revisará la siguiente pasada.
+        // Los borrados sí están, con valor null, y se abortan.
+        var staleAborted = state.AbortLocalWhere((userId, stamp) =>
+            stamps.TryGetValue(userId, out var current) && !SessionValidator.StampMatches(current, stamp));
+
         var rows = await db.Members.AsNoTracking().Where(m => userIds.Contains(m.UserId))
             .Select(m => new { m.UserId, m.ServerId }).ToListAsync(ct);
         var desiredByUser = rows.GroupBy(r => r.UserId).ToDictionary(g => g.Key, g => g.Select(r => r.ServerId).ToHashSet());
@@ -60,7 +72,7 @@ public sealed class GroupReconciliationService(
                 .Select(r => new { r.UserId, r.ServerId }).Distinct().ToListAsync(ct))
             .GroupBy(r => r.UserId).ToDictionary(g => g.Key, g => g.Select(r => r.ServerId).ToHashSet());
 
-        var fixes = 0;
+        var fixes = staleAborted;
         foreach (var (connectionId, userId) in connections)
         {
             try

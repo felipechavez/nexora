@@ -151,6 +151,62 @@ public sealed class RealtimeNotifier(
         }
     }
 
+    /// <summary>
+    /// Difunde UserUpdated a los grupos de los servidores del usuario. <paramref name="serverIds"/> permite pasar los
+    /// servidores ya conocidos (borrado de cuenta: las membresías ya no existen). Si no hay ninguno, el evento va solo a las
+    /// conexiones del propio usuario.
+    /// </summary>
+    public async Task PublishUserUpdatedAsync(Guid userId, IReadOnlyCollection<Guid>? serverIds = null)
+    {
+        try
+        {
+            string displayName;
+            Guid? avatarId;
+            List<Guid> groups;
+            using (var scope = scopes.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<NexoraDbContext>();
+                var profile = await db.Users.AsNoTracking().Where(u => u.Id == userId)
+                    .Select(u => new { u.DisplayName, u.AvatarId }).FirstOrDefaultAsync();
+                if (profile is null) return;
+                (displayName, avatarId) = (profile.DisplayName, profile.AvatarId);
+                groups = serverIds?.ToList() ?? await db.Members.AsNoTracking().Where(m => m.UserId == userId)
+                    .Select(m => m.ServerId).ToListAsync();
+            }
+
+            var payload = new UserUpdatedEvent(userId, displayName, avatarId);
+            if (groups.Count > 0)
+            {
+                await BoundedAsync(hub.Clients.Groups(groups.Select(GroupName).ToList()).SendAsync(ChatEvents.UserUpdated, payload));
+                return;
+            }
+            var connections = await state.GetConnectionsAsync(userId);
+            if (connections.Length > 0)
+                await BoundedAsync(hub.Clients.Clients(connections).SendAsync(ChatEvents.UserUpdated, payload));
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "No se pudo difundir UserUpdated del usuario {UserId}.", userId);
+        }
+    }
+
+    /// <summary>
+    /// Cierra las conexiones del usuario abiertas en ESTA instancia, en el acto (el stamp del JWT ya no vale). Las de otras
+    /// instancias las cierra la reconciliación periódica.
+    /// </summary>
+    public Task DisconnectUserAsync(Guid userId)
+    {
+        try
+        {
+            state.AbortLocalWhere((id, _) => id == userId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "No se pudieron cerrar las conexiones del usuario {UserId}.", userId);
+        }
+        return Task.CompletedTask;
+    }
+
     /// <summary>Difunde el cambio de presencia a los grupos de todos los servidores del usuario.</summary>
     public async Task PublishPresenceAsync(Guid userId, bool online)
     {

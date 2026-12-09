@@ -48,6 +48,10 @@ public sealed class RateLimitingOptions
     /// <summary>Cambios de silencio/ensordecimiento (PUT voice/me): más holgado, aparte del token para no bloquear reconexiones.</summary>
     public int VoiceStatePermitLimit { get; set; } = 120;
     public int VoiceStateWindowSeconds { get; set; } = 60;
+
+    /// <summary>Contraseña, correo, cierre de sesiones, borrado de cuenta y avatar: máximo por usuario y ventana.</summary>
+    public int AccountPermitLimit { get; set; } = 10;
+    public int AccountWindowSeconds { get; set; } = 60;
 }
 
 /// <summary>
@@ -164,6 +168,15 @@ public sealed class AttachmentOptions
     public int DownloadUrlMinutes { get; set; } = 5;
     public int PendingTtlHours { get; set; } = 24;
     public int CleanupIntervalSeconds { get; set; } = 300;
+}
+
+public sealed class AvatarOptions
+{
+    public const string Section = "Avatars";
+
+    /// <summary>Tamaño máximo del cuerpo de PUT /api/me/avatar. El cliente recorta a 256 px, así que 512 KB sobra.</summary>
+    public long MaxSizeBytes { get; set; } = 512L * 1024;
+    public int DownloadUrlMinutes { get; set; } = 60;
 }
 
 public sealed class LiveKitOptions

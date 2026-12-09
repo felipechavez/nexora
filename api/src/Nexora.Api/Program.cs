@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Livekit.Server.Sdk.Dotnet;
 using Microsoft.IdentityModel.Tokens;
+using Nexora.Api.Account;
 using Nexora.Api.Attachments;
 using Nexora.Api.Auth;
 using Nexora.Api.Channels;
@@ -74,6 +75,7 @@ services.AddOptions<S3Options>().Bind(config.GetSection(S3Options.Section))
         "S3:Endpoint, S3:AccessKey, S3:SecretKey y S3:Bucket son obligatorios.")
     .ValidateOnStart();
 services.AddOptions<AttachmentOptions>().Bind(config.GetSection(AttachmentOptions.Section));
+services.AddOptions<AvatarOptions>().Bind(config.GetSection(AvatarOptions.Section));
 services.AddOptions<LiveKitOptions>().Bind(config.GetSection(LiveKitOptions.Section))
     .Validate(o => Uri.TryCreate(o.Url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https" or "ws" or "wss",
         "LiveKit:Url es obligatoria (URL interna, p. ej. http://livekit:7880).")
@@ -184,6 +186,8 @@ services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
                     context.Token = token;
                 return Task.CompletedTask;
             },
+            // Tras validar firma y vigencia: el token debe corresponder al SecurityStamp actual y a una cuenta no borrada.
+            OnTokenValidated = SessionValidator.ValidateAsync,
         };
     });
 services.AddAuthorization();
@@ -222,6 +226,7 @@ services.AddRateLimiter(limiter =>
     AddUserPolicy("uploads", o => (o.UploadsPermitLimit, o.UploadsWindowSeconds));
     AddUserPolicy("voice", o => (o.VoicePermitLimit, o.VoiceWindowSeconds));
     AddUserPolicy("voice-state", o => (o.VoiceStatePermitLimit, o.VoiceStateWindowSeconds));
+    AddUserPolicy("account", o => (o.AccountPermitLimit, o.AccountWindowSeconds));
     limiter.OnRejected = async (context, ct) =>
     {
         context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
@@ -284,6 +289,8 @@ app.MapGet("/health", async (NexoraDbContext db, CancellationToken ct) =>
     .AllowAnonymous();
 
 AuthEndpoints.Map(app);
+AccountEndpoints.Map(app);
+AvatarEndpoints.Map(app);
 ServerEndpoints.Map(app);
 ChannelEndpoints.Map(app);
 MemberEndpoints.Map(app);

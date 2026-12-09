@@ -13,7 +13,7 @@ namespace Nexora.Api.Auth;
 
 public sealed record RegisterRequest(string? Email, string? DisplayName, string? Password, string? InviteCode);
 public sealed record LoginRequest(string? Email, string? Password);
-public sealed record UserResponse(Guid Id, string DisplayName, string Email);
+public sealed record UserResponse(Guid Id, string DisplayName, string Email, Guid? AvatarId);
 public sealed record AuthResponse(string AccessToken, int ExpiresIn, UserResponse User);
 
 public static class AuthEndpoints
@@ -153,11 +153,11 @@ public static class AuthEndpoints
     {
         var id = principal.GetUserId();
         var me = await db.Users.AsNoTracking().Where(u => u.Id == id)
-            .Select(u => new UserResponse(u.Id, u.DisplayName, u.Email!)).FirstOrDefaultAsync(ct);
+            .Select(u => new UserResponse(u.Id, u.DisplayName, u.Email!, u.AvatarId)).FirstOrDefaultAsync(ct);
         return me is null ? ApiResults.Unauthorized("Sesión no válida", "El usuario ya no existe.") : Results.Ok(me);
     }
 
-    private static async Task<AuthResponse> StartSessionAsync(
+    internal static async Task<AuthResponse> StartSessionAsync(
         User user, TokenService tokens, HttpContext http, AuthOptions options, CancellationToken ct)
     {
         var refresh = await tokens.IssueRefreshTokenAsync(user.Id, Guid.NewGuid(), ct);
@@ -165,11 +165,14 @@ public static class AuthEndpoints
         return BuildResponse(user, tokens);
     }
 
-    private static AuthResponse BuildResponse(User user, TokenService tokens)
+    internal static AuthResponse BuildResponse(User user, TokenService tokens)
     {
         var (token, expiresIn) = tokens.CreateAccessToken(user);
-        return new AuthResponse(token, expiresIn, new UserResponse(user.Id, user.DisplayName, user.Email!));
+        return new AuthResponse(token, expiresIn, ToResponse(user));
     }
+
+    internal static UserResponse ToResponse(User user) =>
+        new(user.Id, user.DisplayName, user.Email!, user.AvatarId);
 
     private static CookieOptions CookieOptionsFor(AuthOptions options) => new()
     {
@@ -186,6 +189,6 @@ public static class AuthEndpoints
         http.Response.Cookies.Append(CookieName, refresh.Value, cookie);
     }
 
-    private static void DeleteRefreshCookie(HttpContext http, AuthOptions options) =>
+    internal static void DeleteRefreshCookie(HttpContext http, AuthOptions options) =>
         http.Response.Cookies.Delete(CookieName, CookieOptionsFor(options));
 }

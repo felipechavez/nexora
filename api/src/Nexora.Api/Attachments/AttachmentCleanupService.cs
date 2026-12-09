@@ -10,7 +10,13 @@ public static class ObjectDeletionQueue
     /// <summary>Encola los objetos para que el servicio de limpieza los borre de S3. Guarda en la misma transacción que el borrado.</summary>
     public static async Task EnqueueAsync(NexoraDbContext db, IQueryable<string> keys, DateTimeOffset now, CancellationToken ct)
     {
-        var list = await keys.ToListAsync(ct);
+        await EnqueueAsync(db, await keys.ToListAsync(ct), now, ct);
+    }
+
+    /// <summary>Igual que la sobrecarga de consulta, para claves sueltas (p. ej. el avatar de un usuario).</summary>
+    public static async Task EnqueueAsync(NexoraDbContext db, IEnumerable<string> keys, DateTimeOffset now, CancellationToken ct)
+    {
+        var list = keys.Distinct().ToList();
         if (list.Count == 0) return;
         // ON CONFLICT: dos borrados simultáneos del mismo objeto no deben dar error.
         var array = list.ToArray();

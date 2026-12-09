@@ -31,6 +31,9 @@ namespace Nexora.Api.Realtime;
 /// los eventos con una versión menor o igual a la que ya tiene (el estado inicial de GET /voice trae la suya).
 /// Los participantes van por orden de entrada. Lo difunden los webhooks de LiveKit y los cambios de silencio. serverMuted: un moderador le ha
 /// silenciado el micrófono en el servidor (persistente; se conserva al reconectar).</item>
+/// <item>UserUpdated: <see cref="UserUpdatedEvent"/> {userId, displayName, avatarId}. Cambio de nombre o avatar, o borrado de la
+/// cuenta (nombre «Usuario eliminado», avatarId null). Se envía a los grupos de TODOS los servidores del usuario; si no está en
+/// ninguno, solo a sus propias conexiones. No lleva el correo.</item>
 /// </list>
 /// Métodos del cliente (invocables): <c>Typing(serverId, channelId)</c>.
 /// </summary>
@@ -50,8 +53,10 @@ public static class ChatEvents
     public const string MemberRoleChanged = "MemberRoleChanged";
     public const string ServerDeleted = "ServerDeleted";
     public const string VoiceStateChanged = "VoiceStateChanged";
+    public const string UserUpdated = "UserUpdated";
 }
 
+public sealed record UserUpdatedEvent(Guid UserId, string DisplayName, Guid? AvatarId);
 public sealed record ReadyEvent(IReadOnlyList<Guid> ServerIds);
 public sealed record UserRef(Guid Id, string DisplayName);
 public sealed record MessageEvent(Guid ServerId, MessageDto Message);

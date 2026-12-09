@@ -21,7 +21,7 @@ public sealed class RealtimeState(
     private readonly string _prefix = redisOptions.Value.Prefix;
     private readonly TimeSpan _ttl = TimeSpan.FromSeconds(presence.Value.ConnectionTtlSeconds);
     private readonly TimeSpan _typingInterval = TimeSpan.FromSeconds(presence.Value.TypingIntervalSeconds);
-    private sealed record LocalConnection(Guid UserId, CancellationToken Aborted);
+    private sealed record LocalConnection(Guid UserId, CancellationToken Aborted, Action? Abort, string? Stamp);
 
     private readonly ConcurrentDictionary<string, LocalConnection> _local = new();
 
@@ -46,6 +46,20 @@ public sealed class RealtimeState(
 
     public int LocalConnectionCount => _local.Count;
 
+    /// <summary>Aborta las conexiones de ESTA instancia que cumplan el criterio (usuario, stamp). Devuelve cuántas.</summary>
+    public int AbortLocalWhere(Func<Guid, string?, bool> predicate)
+    {
+        var aborted = 0;
+        foreach (var (_, connection) in _local)
+        {
+            if (connection.Abort is null || connection.Aborted.IsCancellationRequested) continue;
+            if (!predicate(connection.UserId, connection.Stamp)) continue;
+            try { connection.Abort(); aborted++; }
+            catch { /* la conexión ya se estaba cerrando */ }
+        }
+        return aborted;
+    }
+
     /// <summary>Anota que la conexión está en el grupo del servidor (para poder reconciliar después).</summary>
     public async Task TrackGroupAsync(string connectionId, Guid serverId)
     {
@@ -67,9 +81,12 @@ public sealed class RealtimeState(
             .Where(id => id != Guid.Empty).ToHashSet();
 
     /// <summary>Registra la conexión. Devuelve true si el usuario pasa a estar online (hay que difundirlo).</summary>
-    public async Task<bool> RegisterAsync(string connectionId, Guid userId, CancellationToken aborted = default)
+    /// <param name="abort">Cierra la conexión (HubCallerContext.Abort).</param>
+    /// <param name="stamp">Huella del SecurityStamp del JWT con que se abrió (claim «sst»).</param>
+    public async Task<bool> RegisterAsync(
+        string connectionId, Guid userId, CancellationToken aborted = default, Action? abort = null, string? stamp = null)
     {
-        _local[connectionId] = new LocalConnection(userId, aborted);
+        _local[connectionId] = new LocalConnection(userId, aborted, abort, stamp);
         var db = Db;
         await Task.WhenAll(
             db.SortedSetAddAsync(UserKey(userId), connectionId, ExpiryMs),

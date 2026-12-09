@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Nexora.Api.Auth;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -18,14 +20,19 @@ public class JwtValidationTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
     private JwtOptions Options => factory.Services.GetRequiredService<IOptions<JwtOptions>>().Value;
 
+    /// <summary>Huella del SecurityStamp actual del usuario: el claim «sst» que exige la API.</summary>
+    private async Task<string> StampOfAsync(Guid userId) =>
+        TokenService.Hash(await factory.WithDbAsync(db => db.Users.Where(u => u.Id == userId).Select(u => u.SecurityStamp!).SingleAsync()));
+
     private string Token(
-        Guid userId, string? issuer = null, string? audience = null, DateTime? expires = null, byte[]? key = null)
+        Guid userId, string? stamp, string? issuer = null, string? audience = null, DateTime? expires = null, byte[]? key = null)
     {
         var now = DateTime.UtcNow;
         var descriptor = new SecurityTokenDescriptor
         {
             Subject = new System.Security.Claims.ClaimsIdentity([
                 new System.Security.Claims.Claim(JwtRegisteredClaimNames.Sub, userId.ToString()),
+                ..(stamp is null ? Array.Empty<System.Security.Claims.Claim>() : [new System.Security.Claims.Claim("sst", stamp)]),
             ]),
             Issuer = issuer ?? Options.Issuer,
             Audience = audience ?? Options.Audience,
@@ -58,21 +65,35 @@ public class JwtValidationTests(ApiFactory factory) : IClassFixture<ApiFactory>
     public async Task Token_valido_da_200()
     {
         var session = await factory.CreateUserAsync();
-        Assert.Equal(HttpStatusCode.OK, await MeAsync(Token(session.UserId)));
+        Assert.Equal(HttpStatusCode.OK, await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId))));
+    }
+
+    [Fact]
+    public async Task Token_sin_sst_da_401()
+    {
+        var session = await factory.CreateUserAsync();
+        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, stamp: null)));
+    }
+
+    [Fact]
+    public async Task Token_con_stamp_antiguo_da_401()
+    {
+        var session = await factory.CreateUserAsync();
+        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, TokenService.Hash("stamp-antiguo"))));
     }
 
     [Fact]
     public async Task Emisor_erroneo_da_401()
     {
         var session = await factory.CreateUserAsync();
-        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, issuer: "otro-emisor")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId), issuer: "otro-emisor")));
     }
 
     [Fact]
     public async Task Audiencia_erronea_da_401()
     {
         var session = await factory.CreateUserAsync();
-        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, audience: "otra-audiencia")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId), audience: "otra-audiencia")));
     }
 
     [Fact]
@@ -80,7 +101,7 @@ public class JwtValidationTests(ApiFactory factory) : IClassFixture<ApiFactory>
     {
         var session = await factory.CreateUserAsync();
         var expired = DateTime.UtcNow - Skew - TimeSpan.FromMinutes(1);
-        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, expires: expired)));
+        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId), expires: expired)));
     }
 
     [Fact]
@@ -95,6 +116,6 @@ public class JwtValidationTests(ApiFactory factory) : IClassFixture<ApiFactory>
     {
         var session = await factory.CreateUserAsync();
         Assert.Equal(HttpStatusCode.Unauthorized,
-            await MeAsync(Token(session.UserId, key: RandomNumberGenerator.GetBytes(32))));
+            await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId), key: RandomNumberGenerator.GetBytes(32))));
     }
 }

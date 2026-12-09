@@ -17,6 +17,9 @@ public static class ApiResults
     public static IResult Conflict(string detail) =>
         Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Conflicto", detail: detail);
 
+    public static IResult Conflict(string detail, IDictionary<string, object?> extensions) =>
+        Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Conflicto", detail: detail, extensions: extensions);
+
     public static IResult BadRequest(string detail) =>
         Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Petición no válida", detail: detail);
 }

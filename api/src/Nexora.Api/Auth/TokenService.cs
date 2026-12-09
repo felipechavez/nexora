@@ -31,6 +31,8 @@ public sealed class TokenService(
             Subject = new ClaimsIdentity([
                 new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
                 new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+                // Huella del SecurityStamp: cambiar la contraseña o cerrar todas las sesiones la invalida (SessionValidator).
+                new Claim(SessionValidator.StampClaim, Hash(user.SecurityStamp ?? string.Empty)),
             ]),
             Issuer = jwt.Issuer,
             Audience = jwt.Audience,
@@ -95,7 +97,7 @@ public sealed class TokenService(
         }
 
         var user = await db.Users.FirstOrDefaultAsync(u => u.Id == current.UserId, ct);
-        if (user is null) return null;
+        if (user is null || user.DeletedAt is not null) return null;
 
         var refresh = await IssueRefreshTokenAsync(user.Id, current.FamilyId, ct);
         await tx.CommitAsync(ct);
@@ -110,6 +112,29 @@ public sealed class TokenService(
             .Where(t => t.TokenHash == hash).Select(t => (Guid?)t.FamilyId).FirstOrDefaultAsync(ct);
         if (familyId is not null) await RevokeFamilyAsync(familyId.Value, ct);
     }
+
+    /// <summary>Familia vigente (no revocada ni caducada) del refresh token presentado, si es del usuario indicado.</summary>
+    public async Task<Guid?> FindActiveFamilyAsync(string presented, Guid userId, CancellationToken ct)
+    {
+        var hash = Hash(presented);
+        var now = time.GetUtcNow();
+        return await db.RefreshTokens.AsNoTracking()
+            .Where(t => t.TokenHash == hash && t.UserId == userId && t.RevokedAt == null && t.ExpiresAt > now)
+            .Select(t => (Guid?)t.FamilyId).FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>Revoca todas las familias del usuario salvo, si se indica, <paramref name="exceptFamily"/>.</summary>
+    public Task<int> RevokeAllAsync(Guid userId, Guid? exceptFamily, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        return db.RefreshTokens
+            .Where(t => t.UserId == userId && t.RevokedAt == null && (exceptFamily == null || t.FamilyId != exceptFamily))
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, (DateTimeOffset?)now), ct);
+    }
+
+    /// <summary>Borra todos los refresh tokens del usuario (borrado de cuenta).</summary>
+    public Task<int> DeleteAllAsync(Guid userId, CancellationToken ct) =>
+        db.RefreshTokens.Where(t => t.UserId == userId).ExecuteDeleteAsync(ct);
 
     private Task<int> RevokeFamilyAsync(Guid familyId, CancellationToken ct)
     {

@@ -102,12 +102,14 @@ public class HubResilienceTests
 
     // ---- 3. Caducidad del JWT y reconciliación ----
 
-    private static string ShortLivedToken(ApiFactory factory, Guid userId, TimeSpan lifetime)
+    private static async Task<string> ShortLivedTokenAsync(ApiFactory factory, Guid userId, TimeSpan lifetime)
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(factory.Settings["Jwt:SigningKey"]!));
+        var stamp = Nexora.Api.Auth.TokenService.Hash(
+            await factory.WithDbAsync(db => db.Users.Where(u => u.Id == userId).Select(u => u.SecurityStamp!).SingleAsync()));
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
-            Subject = new ClaimsIdentity([new Claim("sub", userId.ToString())]),
+            Subject = new ClaimsIdentity([new Claim("sub", userId.ToString()), new Claim("sst", stamp)]),
             Issuer = "nexora", Audience = "nexora",
             NotBefore = DateTime.UtcNow.AddSeconds(-1),
             Expires = DateTime.UtcNow.Add(lifetime),
@@ -123,7 +125,7 @@ public class HubResilienceTests
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var started = DateTime.UtcNow;
-        await using var probe = await HubProbe.ConnectAsync(f, ShortLivedToken(f, w.Member.UserId, TimeSpan.FromSeconds(3)));
+        await using var probe = await HubProbe.ConnectAsync(f, await ShortLivedTokenAsync(f, w.Member.UserId, TimeSpan.FromSeconds(3)));
         probe.Connection.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
 
         await Task.Delay(1000);

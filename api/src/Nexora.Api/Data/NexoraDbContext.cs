@@ -37,6 +37,7 @@ public class NexoraDbContext(DbContextOptions<NexoraDbContext> options)
         builder.Entity<User>(e =>
         {
             e.Property(u => u.DisplayName).HasMaxLength(32).IsRequired();
+            e.Property(u => u.AvatarContentType).HasMaxLength(16);
         });
 
         builder.Entity<Server>(e =>

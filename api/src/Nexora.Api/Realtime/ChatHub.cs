@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Nexora.Api.Auth;
 using Nexora.Api.Channels;
 using Nexora.Api.Common;
 using Nexora.Api.Data;
@@ -25,7 +26,8 @@ public sealed class ChatHub(NexoraDbContext db, RealtimeState state, RealtimeNot
             // Primero se registra la conexión (así el expulsor la ve) y después se leen las membresías: si el
             // usuario entra a un servidor a la vez que conecta, o bien la lectura ya lo ve, o bien
             // UserJoinedServerAsync ya ve la conexión.
-            var becameOnline = await state.RegisterAsync(connectionId, userId, Context.ConnectionAborted);
+            var becameOnline = await state.RegisterAsync(
+                connectionId, userId, Context.ConnectionAborted, Context.Abort, Context.User!.FindFirst(SessionValidator.StampClaim)?.Value);
             foreach (var serverId in await ReadMembershipsAsync(userId))
             {
                 await notifier.AddConnectionAsync(connectionId, serverId, Context.ConnectionAborted);

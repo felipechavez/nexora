@@ -8,7 +8,7 @@ using Nexora.Api.Voice;
 namespace Nexora.Api.Servers;
 
 public sealed record ChangeRoleRequest(ServerRole? Role);
-public sealed record MemberResponse(Guid UserId, string DisplayName, ServerRole Role, DateTimeOffset JoinedAt, bool Online = false);
+public sealed record MemberResponse(Guid UserId, string DisplayName, ServerRole Role, DateTimeOffset JoinedAt, Guid? AvatarId = null, bool Online = false);
 
 public static class MemberEndpoints
 {
@@ -29,7 +29,7 @@ public static class MemberEndpoints
 
         // Solo id, nombre visible y rol: nunca el correo de otros usuarios.
         var members = await db.Members.AsNoTracking().Where(m => m.ServerId == serverId)
-            .Select(m => new MemberResponse(m.UserId, m.User.DisplayName, m.Role, m.JoinedAt))
+            .Select(m => new MemberResponse(m.UserId, m.User.DisplayName, m.Role, m.JoinedAt, m.User.AvatarId))
             .ToListAsync(ct);
         // Estado inicial de presencia; los cambios posteriores llegan por PresenceChanged.
         var online = await state.GetOnlineAsync(members.Select(m => m.UserId));

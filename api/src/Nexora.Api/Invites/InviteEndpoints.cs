@@ -150,10 +150,11 @@ public static class InviteEndpoints
     internal static async Task AnnounceJoinAsync(
         NexoraDbContext db, RealtimeNotifier notifier, Guid serverId, Guid userId, DateTimeOffset joinedAt, CancellationToken ct)
     {
-        var displayName = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.DisplayName).FirstAsync(ct);
+        var profile = await db.Users.AsNoTracking().Where(u => u.Id == userId)
+            .Select(u => new { u.DisplayName, u.AvatarId }).FirstAsync(ct);
         await notifier.UserJoinedServerAsync(userId, serverId);
         await notifier.PublishAsync(serverId, ChatEvents.MemberJoined,
-            new MemberJoinedEvent(serverId, new MemberResponse(userId, displayName, ServerRole.Member, joinedAt)));
+            new MemberJoinedEvent(serverId, new MemberResponse(userId, profile.DisplayName, ServerRole.Member, joinedAt, profile.AvatarId)));
     }
 
     private static async Task<IResult> ServerResultAsync(NexoraDbContext db, Guid serverId, Guid userId, CancellationToken ct)
