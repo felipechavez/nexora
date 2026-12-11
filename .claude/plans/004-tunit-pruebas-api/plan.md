@@ -59,9 +59,9 @@ Las rutas de pruebas son relativas a `api/tests/Nexora.Api.Tests/` salvo que se 
 
 Fuentes: los `.nuspec` y el contenido de los paquetes en nuget.org, y un proyecto desechable en el scratchpad (fuera del repositorio) con el SDK 10.0.403 local. Ese proyecto tenía `net10.0`, `Nullable` y `TreatWarningsAsErrors`, como el real.
 
-- **Versión:** TUnit 1.90.6 es la última publicada (paquete fechado el 2026-12-05). `TUnit`, `TUnit.Core`, `TUnit.Engine` y `TUnit.Assertions` 1.90.6 llevan licencia MIT. TUnit publica versiones con mucha frecuencia, así que se fija la versión exacta.
+- **Versión:** se usa TUnit **1.91.0** (publicada el 2026-12-10, la última estable; la eligió el usuario en T-01). Los experimentos de este documento (spikes del `planificador` y del `supervisor`, proyectos desechables) se hicieron con la 1.90.6; el piloto T-07 valida la 1.91.0 y, si algo difiere, se para y se avisa. Las notas de versión de la 1.91.0 sobre la 1.90.6 no traen cambios incompatibles con este plan (ver tasks.md, T-01). `TUnit`, `TUnit.Core`, `TUnit.Engine` y `TUnit.Assertions` (1.90.6 y 1.91.0) llevan licencia MIT. TUnit publica versiones con mucha frecuencia, así que se fija la versión exacta.
 - **Dependencias:**
-  - `TUnit.Engine` 1.90.6 (`net10.0`) depende de `TUnit.Core`, `Microsoft.Testing.Platform` 2.5.3, `Microsoft.Testing.Platform.MSBuild` 2.5.3 y `Microsoft.Testing.Extensions.TrxReport.Abstractions` 2.5.3, todas MIT.
+  - `TUnit.Engine` 1.90.6 y 1.91.0 (`net10.0`) dependen de `TUnit.Core`, `Microsoft.Testing.Platform` 2.5.3, `Microsoft.Testing.Platform.MSBuild` 2.5.3 y `Microsoft.Testing.Extensions.TrxReport.Abstractions` 2.5.3, todas MIT.
   - El metapaquete `TUnit` añade `Microsoft.Testing.Extensions.CodeCoverage` 18.12.0 (licencia de archivo «Microsoft .NET Library», propietaria), `Microsoft.Testing.Extensions.Telemetry` 2.5.3 (MIT, con `Microsoft.ApplicationInsights`; se desactiva con `TESTINGPLATFORM_TELEMETRY_OPTOUT` o `DOTNET_CLI_TELEMETRY_OPTOUT`) y `Microsoft.Testing.Extensions.TrxReport` 2.5.3.
   - Con solo `TUnit.Engine` y `TUnit.Assertions`, el proyecto compila y se ejecuta, y en `bin/` no aparecen ensamblados de telemetría ni de cobertura.
 - **Propiedades que fija `TUnit.Engine`** (`buildTransitive/net10.0/TUnit.Engine.props`): `OutputType=Exe`, `IsTestProject`, `IsTestingPlatformApplication`, `TestingPlatformDotnetTestSupport`, `GenerateProgramFile=false` y `LangVersion=latest` si no hay otra. No hace falta declararlas.
@@ -83,7 +83,7 @@ Fuentes: los `.nuspec` y el contenido de los paquetes en nuget.org, y un proyect
   - Todas las aserciones de RF-06 compilan y pasan, incluidas `HasSingleItem()` (devuelve el elemento), `IsBetween`, `IsTypeOf<T>`, `ThrowsExactly<T>`, `Throws<T>` (devuelve `T?`) e `IsEquivalentTo(..., CollectionOrdering.Matching)`.
   - Una aserción sin `await` da error (`TUnitAssertions0002` y `CS4014`), y `Assert.That(<constante>)` también (`TUnitAssertions0005`).
   - `Assert.That(bytes).IsEqualTo(otrosBytes)` con dos `byte[]` iguales **falla**, porque compara por referencia. `IsEquivalentTo(..., CollectionOrdering.Matching)` pasa con el mismo contenido y falla si cambia el orden. `DoesNotContain(sub).IgnoringCase()` y `Contains(sub).IgnoringCase()` existen y se comportan como `StringComparison.OrdinalIgnoreCase`.
-- **Vida de las fixtures `PerClass` (medido).** El `supervisor` midió con TUnit 1.90.6 que, con `ClassDataSource PerClass` y `[NotInParallel(nameof(<Clase>))]`, TUnit intercala las clases (primero el caso 1 de cada una, luego el 2…), inicializa pronto las fixtures de todas y libera casi todas al final. Con `ParallelLimiter`=1 llegó a tener 5 de 6 fixtures vivas a la vez. Lo reproduje en un segundo proyecto desechable: 6 clases × 3 casos con una fixture que cuenta las instancias vivas.
+- **Vida de las fixtures `PerClass` (medido).** El `supervisor` midió con TUnit 1.90.6 (medición anterior a la elección de la 1.91.0) que, con `ClassDataSource PerClass` y `[NotInParallel(nameof(<Clase>))]`, TUnit intercala las clases (primero el caso 1 de cada una, luego el 2…), inicializa pronto las fixtures de todas y libera casi todas al final. Con `ParallelLimiter`=1 llegó a tener 5 de 6 fixtures vivas a la vez. Lo reproduje en un segundo proyecto desechable: 6 clases × 3 casos con una fixture que cuenta las instancias vivas.
   - Con `[NotInParallel]` por clase y límite 2, máximo de fixtures vivas = 6 de 6. Con límite 1, también 6. **Bajar el límite no acota las fábricas vivas.**
   - Con `[ParallelGroup("<tanda>")]` en grupos de 2 clases, máximo = 2. TUnit ejecuta las tandas una tras otra. Dentro de una tanda, las clases corren en paralelo y cada una en serie. Las fixtures de una tanda se inicializan al empezarla y se liberan al terminarla, antes de inicializar las de la siguiente.
   - Las clases sin `[ParallelGroup]` se ejecutan en una fase propia, sin solaparse con las tandas (en la prueba, antes de ellas), respetando el `ParallelLimiter`.
@@ -115,8 +115,8 @@ Sin sección `sdk`: este plan no fija el SDK.
   <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.15" />
   <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
   <PackageReference Include="Testcontainers.Redis" Version="4.17.0" />
-  <PackageReference Include="TUnit.Assertions" Version="1.90.6" />
-  <PackageReference Include="TUnit.Engine" Version="1.90.6" />
+  <PackageReference Include="TUnit.Assertions" Version="1.91.0" />
+  <PackageReference Include="TUnit.Engine" Version="1.91.0" />
 </ItemGroup>
 ```
 
@@ -190,6 +190,7 @@ En las clases sin fixture, solo se añade `[NotInParallel(nameof(<Clase>))]`, si
   - En T-07, el piloto ya usa tandas. Con un contador temporal en `ApiFactory`, que se retira antes de cerrar el lote, se comprueba que las fixtures de una tanda se crean al empezarla y se liberan al terminarla. Por ejemplo, el contador puede distinguir por la pila de llamadas del constructor las fábricas que crea `ClassDataSource` de las que crean los casos. Si TUnit no se comporta como en el proyecto desechable, se para y se consulta al usuario con las alternativas de la «Contingencia».
   - En T-13 se miden con el mismo contador las fábricas de clase vivas (≤ 4), el total de `ApiFactory` vivas (pico esperado: 5 en la tanda de `ValidationContractTests`; si es mayor, se explica qué casos lo causan) y la duración. Si la duración media supera 1,5 veces la de la línea base, se aplica la «Contingencia», con decisión del usuario.
 - **Contingencia,** en orden de preferencia:
+  0. El usuario aprobó las tandas de 4 (2026-12-11); la contingencia solo se usa si T-07 o T-13 la hacen necesaria, y sigue exigiendo su decisión.
   1. Tandas más grandes (6 clases: 3 tandas). Menos barreras y como mucho 6 fábricas.
   2. Sin tandas: se acepta el intercalado de TUnit, con hasta 18 fábricas de clase vivas, como diferencia asumida frente a xUnit. Solo vale si las tres ejecuciones de RNF-03 pasan y, en la de más carga, el pico de conexiones de PostgreSQL (`SELECT count(*) FROM pg_stat_activity`, consultado durante la ejecución) queda por debajo de 300 de 400.
   3. Si ni así es estable, se consulta al usuario antes de tocar `SharedPostgres` o el soporte.
@@ -260,8 +261,9 @@ Lotes internos. Antes de empezar, el csproj lleva un `ItemGroup` temporal con `<
 
 - **T-15** `.github/workflows/ci.yml:37`: comentario. Los comandos no cambian.
 - **T-16** `AGENTS.md:85` y `README.md:142-148`.
-- **T-17** Verificación final: build y test, `git diff --stat` dentro de los límites de RNF-01 y `scan-leaks` limpio.
-- **T-18** Revisión del `supervisor`.
+- **T-17** Regla de cobertura mínima (RF-09), resumida en la sección «Convenciones» de `AGENTS.md`. La ejecuta el `implementador`.
+- **T-18** Verificación final: build y test, `git diff --stat` dentro de los límites de RNF-01 y `scan-leaks` limpio.
+- **T-19** Revisión del `supervisor`, que incluye la comprobación de RF-09.
 
 ## Archivos afectados
 
@@ -276,6 +278,27 @@ Lotes internos. Antes de empezar, el csproj lleva un `ItemGroup` temporal con `<
 | Plan 003 | — | `.claude/plans/003-vertical-slices-api/tasks.md` (nota, ya añadida al redactar este plan) |
 
 Sin cambios: `api/src/**`, `api/Dockerfile`, `api/.dockerignore`, `api/Nexora.slnx`, `infra/`, `web/`, `desktop/`, `Support/FakeLiveKitRooms.cs`, `Support/Interceptors.cs`, `Support/MembershipFault.cs`, `Support/SharedPostgres.cs`, `Support/SharedServices.cs` y `Support/VoiceTestKit.cs`.
+
+## Cobertura numérica (información para el futuro, no es requisito)
+
+- **Hoy no se mide nada.** `coverlet.collector` sale con xUnit (RF-02) y nadie lo usaba. `Microsoft.Testing.Extensions.CodeCoverage`, la opción del metapaquete `TUnit`, tiene licencia propietaria, por eso no entra (RNF-02).
+- **Paquete libre compatible: `coverlet.MTP` 10.1.1**, licencia MIT, de `coverlet-coverage/coverlet`. Comprobado en nuget.org (`.nuspec` y la guía `Coverlet.MTP.Integration.md` que trae el paquete). Es la versión para Microsoft.Testing.Platform de coverlet, con la misma 10.1.1 que `coverlet.collector`. En `net10.0` depende de `Microsoft.Testing.Platform` 2.5.2 y de tres paquetes `Microsoft.Extensions.*` 10.0.14.
+- **Comprobado en un tercer proyecto desechable** (TUnit 1.90.6, antes de elegir la 1.91.0, + `coverlet.MTP` 10.1.1, SDK 10.0.403):
+  - `dotnet test --project … --coverlet --coverlet-output-format cobertura` genera el informe Cobertura de la biblioteca probada;
+  - `--coverlet-threshold 100 --coverlet-threshold-type branch` hace fallar la ejecución con código de salida 14 si no se llega.
+
+  La guía del paquete dice en «Known Limitations» que el umbral «is not yet supported», pero en la 10.1.1 funcionó. Se volvería a comprobar al adoptarlo.
+- **Limitaciones conocidas** (de la misma guía):
+  - no instrumenta el propio ensamblado de pruebas (aquí no importa: se mide `Nexora.Api`);
+  - no combina informes de varios proyectos;
+  - el informe trae rutas absolutas del equipo, así que debe quedarse en `TestResults/`.
+  - Sin comprobar: que instrumente `Nexora.Api` cargado por `WebApplicationFactory` y el coste en tiempo con Testcontainers.
+- **Propuesta, por si se quiere medir más adelante** (este plan no tiene tareas para ella ni añade paquetes):
+  - en un plan posterior, no en este, añadir `coverlet.MTP` con la versión fija;
+  - configurarlo en un `testconfig.json` del proyecto de pruebas, con `exclude` `[Nexora.Api.Tests]*`, `excludeByFile` `**/Data/Migrations/*.cs` y `**/Program.cs`, y `excludeByAttribute` `GeneratedCode`, `CompilerGenerated` y `ExcludeFromCodeCoverage`;
+  - umbral inicial de líneas igual a la medición de la primera ejecución redondeada hacia abajo (aplicado como `Total`), para que no baje. Después, un objetivo del 80 % de líneas y el 70 % de ramas sobre `Nexora.Api`;
+  - en CI, el umbral con `--coverlet-threshold` en el paso de pruebas.
+- **Resuelto por el usuario (2026-12-11): sin umbral por ahora.** Solo rige RF-09, la regla de las seis categorías. Este apartado queda como información para el futuro: este plan no tiene tareas para él ni añade `coverlet.MTP` ni ningún otro paquete.
 
 ## Riesgos y mitigación
 
@@ -315,20 +338,21 @@ Además:
   - `casos-tunit.txt` es igual a `casos-xunit.txt` tras normalizar (RF-07).
   - Tres ejecuciones en verde.
   - Cada clase con fixture lleva una `[ParallelGroup(Tandas.Tn)]`, ninguna tanda tiene más de 4 clases, ninguna clase sin fixture lleva tanda y el contador temporal ya no está en el código.
-  - `git diff --stat` sin `api/src`.
-- Incremento 3: `node .githooks/scan-leaks.mjs --all` limpio y `git diff --stat` dentro de RNF-01. El usuario confirma la CI tras el push.
+  - `git diff --stat ddce952` sin `api/src`.
+- Incremento 3: `node .githooks/scan-leaks.mjs --all` limpio y `git diff --stat ddce952` dentro de RNF-01. El usuario confirma la CI tras el push.
 - Para trabajar con una clase concreta: `dotnet test api/Nexora.slnx --treenode-filter "/*/*/PermissionTests/*"`. La suite completa es obligatoria al cerrar cada lote y cada incremento.
 
 ## Orden de entrega
 
 | Incremento | Contenido | Tareas | Revisión |
 |---|---|---|---|
-| — | Precondición: incremento 1 del plan 003 aprobado y con commit | — | — |
+| — | Precondición: incremento 1 del plan 003 aprobado y con commit (cumplida: `eed0350`; referencia del plan 004: `ddce952`) | — | — |
 | 1 | Línea base de xUnit (sin cambios en `api/`) | T-01 a T-04 | `supervisor` |
 | 2 | Migración completa a TUnit, por lotes internos | T-05 a T-14 | `supervisor` |
-| 3 | Documentación y comentario de CI | T-15 a T-18 | `supervisor` |
+| 3 | Documentación, regla de cobertura en AGENTS.md y comentario de CI | T-15 a T-19 | `supervisor` |
 | — | Se retoma el plan 003 en su incremento 2 | — | — |
 
+- En cada revisión (T-04, T-14 y T-19), el `supervisor` comprueba además la regla de cobertura mínima (RF-09) en el código nuevo. En este plan, el código nuevo es solo el soporte; la conversión se rige por RF-07.
 - Al `supervisor` se le pasan la petición original, este plan, `casos-xunit.txt`, `casos-tunit.txt` y los informes del `implementador`. Máximo dos vueltas de `CAMBIOS REQUERIDOS` por incremento; después se consulta al usuario.
 - En el incremento 2, el `supervisor` puede revisar el piloto (T-07) antes de los lotes B a D si el `implementador` encuentra algo que contradiga este diseño. Esa revisión no cuenta como vuelta.
 - Commits (los ejecuta el usuario, con Conventional Commits y sin atribución a IA), uno por incremento:

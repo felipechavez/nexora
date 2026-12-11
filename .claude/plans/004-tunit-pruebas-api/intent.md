@@ -42,6 +42,12 @@ Migrar a TUnit todas las pruebas de `api/tests/Nexora.Api.Tests` con estas condi
 - `api/src` no cambia;
 - se mantiene el comando `dotnet test api/Nexora.slnx` en local y en CI.
 
+Más tarde, el usuario pidió fijar una regla general de cobertura mínima de las pruebas y anotarla en este plan:
+
+> «dejemos como regla general esto para los test unitaros, anotalos en plan 004, cual es la covertura minima que debe tener los test:»
+
+A continuación dio seis categorías: camino exitoso, validaciones y reglas de negocio, casos límite, manejo de errores y excepciones, y comportamientos negativos (las cinco obligatorias), más interacciones y dependencias (según el componente). Quedan recogidas en RF-09 de [specs.md](specs.md).
+
 ## Resultado esperado
 
 - Dependencias del csproj de pruebas:
@@ -53,6 +59,7 @@ Migrar a TUnit todas las pruebas de `api/tests/Nexora.Api.Tests` con estas condi
 - La suite completa pasa tres veces seguidas sin cambios entre ejecuciones.
 - `git diff` no toca `api/src`, `infra/`, `web/` ni `desktop/`.
 - AGENTS.md y README explican que las pruebas usan TUnit y cómo filtrarlas.
+- La regla de cobertura mínima (RF-09) queda en este plan y, resumida, en «Convenciones» de `AGENTS.md`.
 - El plan 003 lleva una nota sobre el orden y sobre lo que debe ajustar (ver RF-08 de [specs.md](specs.md)).
 
 ## Decisiones del usuario
@@ -64,12 +71,24 @@ Migrar a TUnit todas las pruebas de `api/tests/Nexora.Api.Tests` con estas condi
 5. **Criterio central:** tras la migración se ejecutan los mismos casos que antes, con las teorías expandidas en casos, sin perder ninguno y todos en verde. Se demuestra con el recuento de antes y de después y con una lista de nombres comparable.
 6. Cada incremento termina con `dotnet build api/Nexora.slnx` y `dotnet test api/Nexora.slnx` en verde, con Docker en marcha, y con la revisión del `supervisor`.
 7. La licencia de TUnit debe ser libre. No se añaden más dependencias de las necesarias. La cobertura solo se sustituye si alguien la usa (nadie la usa; ver plan.md).
+8. **Regla general de cobertura mínima** (RF-09): seis categorías de casos para todo código nuevo o modificado de la API, que se anotan en este plan. El alcance (solo código nuevo, no las pruebas antiguas convertidas) y la verificación de la categoría 6 sin librerías de mocks son decisiones por defecto de este plan, coherentes con el criterio de «mismos casos» y con AGENTS.md.
+
+9. **Confirmación de las decisiones por defecto (2026-12-11).** El usuario aceptó las siete recomendaciones del plan:
+   - `TUnit.Engine` y `TUnit.Assertions`, sin el metapaquete (decisión por defecto 1);
+   - paralelismo limitado al número de núcleos (4);
+   - tandas de 4 clases con `[ParallelGroup]` (4);
+   - conversión manual por reglas, sin `TUXU0001` (8);
+   - sin `--minimum-expected-tests` en CI (9);
+   - `casos-xunit.txt` y `casos-tunit.txt` versionados en esta carpeta (6);
+   - commit del incremento 1 del plan 003 antes de empezar: ya está hecho.
+10. **Commits de referencia:** `2566f43` (plan 003), `eed0350` (pruebas de contrato del incremento 1 del plan 003) y `ddce952` (plan 004 antes de RF-09). La línea base y la comprobación de «producción intacta» se miden contra `ddce952`.
+11. **Cobertura numérica: sin umbral por ahora.** Solo rige RF-09. El apartado de plan.md queda como información, sin tareas ni paquetes en este plan.
 
 ## Decisiones por defecto
 
-Las propone este plan; se cambian si no encajan. Se detallan en [plan.md](plan.md).
+Las propuso este plan y el usuario las confirmó todas (decisión 9). Se detallan en [plan.md](plan.md).
 
-1. **Paquetes: `TUnit.Engine` y `TUnit.Assertions`** (1.90.6, MIT) en lugar del metapaquete `TUnit`. El metapaquete añade tres extensiones:
+1. **Paquetes: `TUnit.Engine` y `TUnit.Assertions`** (1.91.0, MIT; decisión del usuario, ver la nota de versión al final de esta sección) en lugar del metapaquete `TUnit`. El metapaquete añade tres extensiones:
    - `Microsoft.Testing.Extensions.CodeCoverage`, con licencia propietaria de Microsoft (no libre);
    - `Microsoft.Testing.Extensions.Telemetry`, que envía telemetría de uso a Microsoft salvo que se desactive;
    - `Microsoft.Testing.Extensions.TrxReport`.
@@ -91,7 +110,24 @@ Las propone este plan; se cambian si no encajan. Se detallan en [plan.md](plan.m
 8. **No se usa el corrector automático de TUnit para xUnit** (diagnóstico `TUXU0001`). Su resultado no está verificado, y la conversión manual por reglas se puede revisar lote a lote.
 9. **CI:** los comandos de `.github/workflows/ci.yml:36-38` no cambian, porque el `checkout` incluye el `global.json`. Solo se actualiza el comentario del paso de pruebas. No se añade `--minimum-expected-tests`.
 10. **Documentación:** se actualizan `AGENTS.md:85` y la sección «Pruebas» del README (`README.md:142-148`).
-11. **Versiones:** se vuelven a comprobar en nuget.org al empezar (T-01). Si hay una 1.x estable posterior con licencia MIT, se usa y el piloto (T-07) la valida.
+11. **Versiones:** se vuelven a comprobar en nuget.org al empezar (T-01). Si hay una 1.x estable posterior con licencia MIT, se usa y el piloto (T-07) la valida. Resuelto en T-01: se usa la 1.91.0 (ver la nota de versión).
+
+    **Nota de versión (T-01, 2026-12-11):** el usuario eligió la **1.91.0**. Los spikes del `planificador` y del `supervisor` se hicieron con la 1.90.6, y el piloto T-07 valida la 1.91.0. Las notas de la 1.91.0 (v1.91.0 en GitHub, thomhurst/TUnit) no traen cambios incompatibles con este plan: solo correcciones de aserciones y de generadores, una poda de la detección por filtro de nodos y cambios de CI y dependencias. No hay cambios anunciados en `ClassDataSource`, `ParallelGroup`, `NotInParallel`, `ParallelLimiter`, `IAsyncInitializer` ni en los analizadores.
+
+## Preguntas abiertas (resueltas)
+
+Todas resueltas por el usuario el 2026-12-11:
+
+| Pregunta | Resolución |
+|---|---|
+| ¿`TUnit.Engine` y `TUnit.Assertions`, o el metapaquete `TUnit`? | Los dos paquetes, sin el metapaquete |
+| ¿Paralelismo limitado al número de núcleos, o el de TUnit (2 × núcleos)? | Limitado al número de núcleos |
+| ¿Usar el corrector `TUXU0001`? | No: conversión manual por reglas |
+| ¿`--minimum-expected-tests` en CI? | No |
+| ¿Versionar `casos-xunit.txt` y `casos-tunit.txt`? | Sí, en esta carpeta |
+| ¿Commit del incremento 1 del plan 003 antes de empezar? | Sí; hecho (`eed0350`) |
+| ¿Tandas de 4 clases o aceptar el intercalado? | Tandas de 4 con `[ParallelGroup]`; la «Contingencia» de plan.md sigue requiriendo su decisión si se activa |
+| ¿Medir la cobertura en porcentaje? | Sin umbral por ahora; solo rige RF-09 |
 
 ## Principios
 
@@ -106,7 +142,9 @@ Las propone este plan; se cambian si no encajan. Se detallan en [plan.md](plan.m
 
 - Pruebas de `web/` (Vitest y Playwright) y de `desktop/` (Rust).
 - Pruebas nuevas o refactorizaciones de las existentes más allá de la conversión mecánica. Por ejemplo, no se cambian nombres de métodos. **Única excepción permitida:** unificar en `Support/FixedTime.cs` los dos relojes fijos privados que hoy están duplicados, `FixedTime` (`HubTests.cs:307`) y `FrozenTime` (`ValidationContractTests.cs:845`), conservando el comportamiento (`GetUtcNow()` devuelve el instante dado).
-- Cobertura de código.
+- Completar en las pruebas existentes las categorías de RF-09 que falten: los huecos solo se anotan como deuda.
+- Medir la cobertura en porcentaje. Es una propuesta y una pregunta abierta en plan.md, no un requisito.
+- Librerías de mocks (NSubstitute, Moq…).
 - Optimizar el tiempo de ejecución (más paralelismo o fábricas compartidas por sesión).
 - Cambios en `api/src`, `infra/`, `web/`, `desktop/` o `api/Dockerfile`.
 - Reescribir el plan 003: solo se le añade una nota.
@@ -117,4 +155,4 @@ Las propone este plan; se cambian si no encajan. Se detallan en [plan.md](plan.m
 - Planes de referencia de estilo: `.claude/plans/003-vertical-slices-api/` y `.claude/plans/002-perfil-y-cuenta/`.
 - Convenciones, comandos y política de credenciales y PII: `AGENTS.md`.
 - Arquitectura y fases: `plan-arquitectura-y-fases.md` (no dice nada de pruebas .NET).
-- Fuentes de las versiones (consultadas al redactar el plan): los `.nuspec` y el contenido de los paquetes en nuget.org (`TUnit`, `TUnit.Engine`, `TUnit.Assertions` y `TUnit.Core` 1.90.6; `Microsoft.Testing.Platform` y `.MSBuild` 2.5.3; `Microsoft.Testing.Extensions.CodeCoverage` 18.12.0) y un proyecto desechable compilado y ejecutado con el SDK 10.0.403 local (detalle en [plan.md](plan.md)).
+- Fuentes de las versiones (consultadas al redactar el plan): los `.nuspec` y el contenido de los paquetes en nuget.org (`TUnit`, `TUnit.Engine`, `TUnit.Assertions` y `TUnit.Core` 1.90.6, y después 1.91.0; `Microsoft.Testing.Platform` y `.MSBuild` 2.5.3; `Microsoft.Testing.Extensions.CodeCoverage` 18.12.0) y un proyecto desechable compilado y ejecutado con el SDK 10.0.403 local (detalle en [plan.md](plan.md)).

@@ -7,7 +7,7 @@ Cada requisito tiene un identificador, una descripción y criterios de aceptaci�
 Términos:
 
 - **Caso:** cada resultado de ejecución. Un `[Fact]` es un caso. Un `[Theory]` aporta un caso por cada fila de `[InlineData]` y por cada elemento de su `[MemberData]`.
-- **Línea base:** la ejecución con xUnit en el commit que cierra el incremento 1 del plan 003: 435 casos, todos superados, según la revisión de ese incremento (316 de `9d5cc03` + 119 nuevos). T-02 lo vuelve a confirmar. Es la referencia de todos los recuentos.
+- **Línea base:** la ejecución con xUnit en el commit `ddce952`. Incluye el incremento 1 del plan 003 (pruebas de contrato en `eed0350`) y el plan 004 antes de añadir RF-09: 435 casos, todos superados, según la revisión de ese incremento (316 de `9d5cc03` + 119 nuevos). T-02 lo vuelve a confirmar. Es la referencia de todos los recuentos.
 
 ## Requisitos funcionales
 
@@ -162,7 +162,40 @@ Cada `Assert.*` de xUnit pasa a `await Assert.That(...)` con una semántica igua
 **Criterios de aceptación**
 
 - La nota existe e incluye los ajustes: la referencia de RNF-08 y T-31, la mención de `[Fact]`/`[Theory]` de su `intent.md` y el `--filter` de su `plan.md`.
-- Este plan empieza solo cuando el `supervisor` ha aprobado la T-03 del plan 003 y el usuario ha hecho el commit de ese incremento.
+- Este plan empieza solo cuando el `supervisor` ha aprobado la T-03 del plan 003 y el usuario ha hecho el commit de ese incremento. Cumplido: T-03 aprobada y commit `eed0350`.
+
+### RF-09 Cobertura mínima de pruebas
+
+Regla general fijada por el usuario. En este proyecto, «pruebas unitarias» incluye las de integración con `WebApplicationFactory` (`ApiFactory`), que son casi todas las de la API.
+
+Cada componente nuevo o modificado de la API tiene pruebas de estas categorías:
+
+| # | Categoría | Obligatoria | Qué se valida | Ejemplos en Nexora |
+|---|---|---|---|---|
+| 1 | Camino exitoso (happy path) | Sí | Que el componente funciona con datos válidos | Crear un mensaje válido devuelve 201 con autor e id (`MessageTests.cs:22`) |
+| 2 | Validaciones y reglas de negocio | Sí | Restricciones y reglas del dominio | Un nombre de canal o de servidor de 101 caracteres da 400 (`PermissionTests.cs:92,119`); `e2ee` en un canal de texto se rechaza (`ChannelE2eeTests`) |
+| 3 | Casos límite | Sí | Valores extremos, fronteras y situaciones poco habituales | Un nombre de exactamente 100 caracteres se acepta y uno de 101 no (la frontera de 100 aún no tiene prueba); listas vacías, valores nulos, caducidad en el instante exacto con reloj fijo (`ValidationContractTests`, `CreateInvite_caducidad_en_la_frontera_exacta_con_reloj_fijo`) |
+| 4 | Manejo de errores y excepciones | Sí | Que los errores se controlan bien | LiveKit caído con `FakeLiveKitRooms.Fail` (`ChannelE2eeTests.cs:106`, `ModerationTests.cs:456`); entidad inexistente da 404; datos inválidos dan `ValidationProblem` |
+| 5 | Comportamientos negativos | Sí | Que se rechaza lo que no se debe permitir | Un usuario que no es miembro recibe 404 y un Member recibe 403 en una acción de Admin (`PermissionTests.cs:18,31`) |
+| 6 | Interacciones y dependencias | Según el componente | Que las dependencias se usan bien y con los parámetros esperados | Llamadas registradas en `FakeLiveKitRooms` (`Rooms.Count(...)`, p. ej. `ModerationTests.cs:79-80`); estado del almacén con `IObjectStorage.GetSizeAsync` (`AttachmentTests.cs:213,220`); que no se publica el evento de SignalR si falla la validación (`HubProbe.AssertNoneAsync`, `Support/HubProbe.cs:86`) |
+
+Cómo se verifica la categoría 6 en este proyecto:
+
+- Con dobles propios y pruebas de integración: `FakeLiveKitRooms`, el `TimeProvider` sustituido (`Support/FixedTime.cs`), interceptores de EF (`Support/Interceptors.cs`), `factory.Logs` y `HubProbe`.
+- No se añade ninguna librería de mocks (NSubstitute, Moq…), porque AGENTS.md prohíbe las dependencias no pedidas. Si algún caso la necesitara, se pregunta al usuario.
+
+Alcance:
+
+- Se aplica a todo código nuevo o modificado de la API desde este plan. Sobre todo, a cada slice del plan 003 (handler, validador y endpoint), desde su incremento 2.
+- **En este plan solo se convierten las pruebas existentes.** No se completan las categorías que falten en pruebas antiguas, porque eso cambiaría el criterio de «mismos casos» (RF-07). Si al convertir se ven huecos evidentes, se anotan en «Deuda de cobertura» de [tasks.md](tasks.md) y no se cubren en este plan.
+- La regla pide categorías de casos, no un porcentaje. La cobertura numérica queda fuera de los requisitos (ver «Cobertura numérica» en [plan.md](plan.md)).
+- La regla, resumida, se copia a la sección «Convenciones» de `AGENTS.md` para que sea general (T-17).
+
+**Criterios de aceptación**
+
+- `AGENTS.md` («Convenciones») incluye las seis categorías, su obligatoriedad, que las de integración cuentan como pruebas unitarias y que no se usan librerías de mocks sin permiso.
+- En cada revisión del `supervisor` (T-04, T-14 y T-19), el informe dice si el código nuevo cumple la regla. En este plan, el código nuevo es solo el soporte: `Support/FixedTime.cs` y `Support/TestExecution.cs`. La conversión se rige por RF-07.
+- La sección «Deuda de cobertura» de [tasks.md](tasks.md) recoge los huecos vistos al convertir, o dice «ninguno».
 
 ## Requisitos no funcionales
 
@@ -172,7 +205,7 @@ Solo cambian `api/tests/Nexora.Api.Tests/**`, el `global.json` nuevo de la raíz
 
 **Criterios de aceptación**
 
-- `git diff --stat` del plan completo no incluye `api/src`, `api/Dockerfile`, `infra/`, `web/` ni `desktop/`.
+- `git diff --stat ddce952` del plan completo no incluye `api/src`, `api/Dockerfile`, `infra/`, `web/` ni `desktop/`.
 
 ### RNF-02 Dependencias y licencias
 

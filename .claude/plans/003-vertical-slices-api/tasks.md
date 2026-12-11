@@ -10,6 +10,7 @@ Nota (plan 004, [`004-tunit-pruebas-api`](../004-tunit-pruebas-api/tasks.md)): e
 - plan.md (Riesgos) propone `dotnet test --filter`. Con Microsoft.Testing.Platform se usa `--treenode-filter "/*/*/<Clase>/*"`.
 - `dotnet test api/Nexora.slnx` no cambia, pero necesita el `global.json` de la raíz que añade el plan 004.
 - `specs.md:5` define «igual que hoy» como el código de `api/src` en `9d5cc03`. Eso no cambia: el plan 004 no toca `api/src`. Solo cambia la referencia de las pruebas (primer punto).
+- **Cobertura mínima (RF-09 del plan 004):** desde el incremento 2, cada slice migrado (handler, validador y endpoint) debe cumplir las seis categorías de la regla, y el `supervisor` lo comprueba en cada revisión (T-10, T-15, T-20, T-25, T-28 y T-32). Ajuste al retomar este plan: las tareas de slices piden hoy solo que las pruebas existentes y las de contrato sigan en verde. Si a un slice le falta una categoría (por ejemplo, la 6: que no se publique el evento de SignalR si falla la validación), se añade la prueba que falte, como prueba nueva, sin modificar las existentes (RNF-08). La categoría 6 se cubre sin librerías de mocks, también en `ValidationBehaviorTests` (T-09).
 
 ## 1. Red de contrato (sin código de producción)
 
