@@ -33,7 +33,7 @@ public sealed class World
         var outsider = await factory.CreateUserAsync("Ajeno");
 
         var created = await owner.Post("/api/servers", new { name = "Comunidad" });
-        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        await Assert.That(created.StatusCode).IsEqualTo(HttpStatusCode.Created);
         var server = await created.ReadAsync<ServerResponse>();
 
         await factory.AddMemberAsync(server.Id, admin, ServerRole.Admin);
@@ -50,14 +50,14 @@ public sealed class World
     public async Task<ChannelResponse> CreateChannelAsync(string name = "voz", string type = "Voice")
     {
         var response = await Owner.Post($"{Base}/channels", new { name, type });
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Created);
         return await response.ReadAsync<ChannelResponse>();
     }
 
     public async Task<InviteResponse> CreateInviteAsync(object? body = null)
     {
         var response = await Owner.Post($"{Base}/invites", body);
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Created);
         return await response.ReadAsync<InviteResponse>();
     }
 }

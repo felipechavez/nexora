@@ -11,6 +11,7 @@ namespace Nexora.Api.Tests;
 /// X-Forwarded-For detrás de un proxy inverso. El servidor de pruebas no tiene IP remota: un filtro de arranque
 /// simula la del proxy (198.51.100.10) antes de que corra el resto del pipeline.
 /// </summary>
+[NotInParallel(nameof(ForwardedHeadersTests))]
 public class ForwardedHeadersTests
 {
     private const string WrongPass = "not-the-right-one";
@@ -37,7 +38,7 @@ public class ForwardedHeadersTests
         return (await http.SendAsync(request)).StatusCode;
     }
 
-    [Fact]
+    [Test]
     public async Task Con_proxy_de_confianza_el_limite_se_reparte_por_ip_del_cliente()
     {
         await using var factory = await CreateAsync(s =>
@@ -47,14 +48,14 @@ public class ForwardedHeadersTests
         });
         var http = factory.CreateAnonymous();
 
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(http, "203.0.113.1"));
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(http, "203.0.113.1"));
-        Assert.Equal(HttpStatusCode.TooManyRequests, await LoginAsync(http, "203.0.113.1"));
+        await Assert.That(await LoginAsync(http, "203.0.113.1")).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await LoginAsync(http, "203.0.113.1")).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await LoginAsync(http, "203.0.113.1")).IsEqualTo(HttpStatusCode.TooManyRequests);
         // Otro cliente detrás del mismo proxy tiene su propio contador.
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(http, "203.0.113.2"));
+        await Assert.That(await LoginAsync(http, "203.0.113.2")).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Fact]
+    [Test]
     public async Task Con_red_de_confianza_tambien_se_aplica_la_cabecera()
     {
         await using var factory = await CreateAsync(s =>
@@ -64,25 +65,25 @@ public class ForwardedHeadersTests
         });
         var http = factory.CreateAnonymous();
 
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(http, "203.0.113.1"));
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(http, "203.0.113.1"));
-        Assert.Equal(HttpStatusCode.TooManyRequests, await LoginAsync(http, "203.0.113.1"));
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(http, "203.0.113.2"));
+        await Assert.That(await LoginAsync(http, "203.0.113.1")).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await LoginAsync(http, "203.0.113.1")).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await LoginAsync(http, "203.0.113.1")).IsEqualTo(HttpStatusCode.TooManyRequests);
+        await Assert.That(await LoginAsync(http, "203.0.113.2")).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Fact]
+    [Test]
     public async Task Sin_activar_la_opcion_se_ignora_la_cabecera()
     {
         await using var factory = await CreateAsync();
         var http = factory.CreateAnonymous();
 
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(http, "203.0.113.1"));
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(http, "203.0.113.2"));
+        await Assert.That(await LoginAsync(http, "203.0.113.1")).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await LoginAsync(http, "203.0.113.2")).IsEqualTo(HttpStatusCode.Unauthorized);
         // Cambiar la cabecera no da un contador nuevo: todos comparten la IP del proxy.
-        Assert.Equal(HttpStatusCode.TooManyRequests, await LoginAsync(http, "203.0.113.3"));
+        await Assert.That(await LoginAsync(http, "203.0.113.3")).IsEqualTo(HttpStatusCode.TooManyRequests);
     }
 
-    [Fact]
+    [Test]
     public async Task Desde_un_proxy_que_no_es_de_confianza_se_ignora_la_cabecera()
     {
         await using var factory = await CreateAsync(s =>
@@ -92,14 +93,14 @@ public class ForwardedHeadersTests
         });
         var http = factory.CreateAnonymous();
 
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(http, "203.0.113.1"));
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(http, "203.0.113.2"));
-        Assert.Equal(HttpStatusCode.TooManyRequests, await LoginAsync(http, "203.0.113.3"));
+        await Assert.That(await LoginAsync(http, "203.0.113.1")).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await LoginAsync(http, "203.0.113.2")).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await LoginAsync(http, "203.0.113.3")).IsEqualTo(HttpStatusCode.TooManyRequests);
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("no-es-una-red")]
+    [Test]
+    [Arguments("")]
+    [Arguments("no-es-una-red")]
     public async Task La_api_no_arranca_con_la_opcion_activa_sin_proxies_validos(string network)
     {
         await using var broken = await CreateAsync(s =>
@@ -108,7 +109,7 @@ public class ForwardedHeadersTests
             if (network.Length > 0) s["ForwardedHeaders:KnownNetworks:0"] = network;
         });
 
-        await Assert.ThrowsAnyAsync<Exception>(() => Task.Run(() => broken.CreateAnonymous()));
+        await Assert.That(() => Task.Run(() => broken.CreateAnonymous())).Throws<Exception>();
     }
 
     private sealed class RemoteIpFilter(IPAddress address) : IStartupFilter

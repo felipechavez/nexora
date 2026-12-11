@@ -14,7 +14,10 @@ using Nexora.Api.Tests.Support;
 namespace Nexora.Api.Tests;
 
 /// <summary>El JWT de acceso se valida por emisor, audiencia, vigencia, algoritmo y firma.</summary>
-public class JwtValidationTests(ApiFactory factory) : IClassFixture<ApiFactory>
+[ClassDataSource<ApiFactory>(Shared = SharedType.PerClass)]
+[NotInParallel(nameof(JwtValidationTests))]
+[ParallelGroup(Tandas.T3)]
+public class JwtValidationTests(ApiFactory factory)
 {
     private static readonly TimeSpan Skew = TimeSpan.FromSeconds(30);
 
@@ -61,61 +64,60 @@ public class JwtValidationTests(ApiFactory factory) : IClassFixture<ApiFactory>
         return (await http.GetAsync("/api/me")).StatusCode;
     }
 
-    [Fact]
+    [Test]
     public async Task Token_valido_da_200()
     {
         var session = await factory.CreateUserAsync();
-        Assert.Equal(HttpStatusCode.OK, await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId))));
+        await Assert.That(await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId)))).IsEqualTo(HttpStatusCode.OK);
     }
 
-    [Fact]
+    [Test]
     public async Task Token_sin_sst_da_401()
     {
         var session = await factory.CreateUserAsync();
-        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, stamp: null)));
+        await Assert.That(await MeAsync(Token(session.UserId, stamp: null))).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Fact]
+    [Test]
     public async Task Token_con_stamp_antiguo_da_401()
     {
         var session = await factory.CreateUserAsync();
-        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, TokenService.Hash("stamp-antiguo"))));
+        await Assert.That(await MeAsync(Token(session.UserId, TokenService.Hash("stamp-antiguo")))).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Fact]
+    [Test]
     public async Task Emisor_erroneo_da_401()
     {
         var session = await factory.CreateUserAsync();
-        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId), issuer: "otro-emisor")));
+        await Assert.That(await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId), issuer: "otro-emisor"))).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Fact]
+    [Test]
     public async Task Audiencia_erronea_da_401()
     {
         var session = await factory.CreateUserAsync();
-        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId), audience: "otra-audiencia")));
+        await Assert.That(await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId), audience: "otra-audiencia"))).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Fact]
+    [Test]
     public async Task Token_caducado_fuera_de_la_tolerancia_da_401()
     {
         var session = await factory.CreateUserAsync();
         var expired = DateTime.UtcNow - Skew - TimeSpan.FromMinutes(1);
-        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId), expires: expired)));
+        await Assert.That(await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId), expires: expired))).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Fact]
+    [Test]
     public async Task Algoritmo_none_da_401()
     {
         var session = await factory.CreateUserAsync();
-        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(AlgNoneToken(session.UserId)));
+        await Assert.That(await MeAsync(AlgNoneToken(session.UserId))).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Fact]
+    [Test]
     public async Task Firma_con_otra_clave_da_401()
     {
         var session = await factory.CreateUserAsync();
-        Assert.Equal(HttpStatusCode.Unauthorized,
-            await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId), key: RandomNumberGenerator.GetBytes(32))));
+        await Assert.That(await MeAsync(Token(session.UserId, await StampOfAsync(session.UserId), key: RandomNumberGenerator.GetBytes(32)))).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 }

@@ -7,7 +7,7 @@ Cada requisito tiene un identificador, una descripción y criterios de aceptaci�
 Términos:
 
 - **Caso:** cada resultado de ejecución. Un `[Fact]` es un caso. Un `[Theory]` aporta un caso por cada fila de `[InlineData]` y por cada elemento de su `[MemberData]`.
-- **Commit de referencia (`<ref>`):** el commit `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables`, que hace el usuario (hash aún desconocido). Sustituye a `ddce952`: contiene `ddce952` más la actualización de paquetes de la API y de las pruebas (familia .NET 10.0.16, `AWSSDK.S3` 4.1.4.3, `Microsoft.NET.Test.Sdk` 18.13.0, `xunit.runner.visualstudio` 4.0.2, `coverlet.collector` 10.1.1), `dotnet-ef` 10.0.16 e imágenes del `api/Dockerfile` (SDK 10.0.405, aspnet 10.0.16). Detalle en plan.md.
+- **Commit de referencia (`<ref>`):** el commit `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables`, hecho por el usuario: `a108fc7`. Sustituye a `ddce952`: contiene `ddce952` más la actualización de paquetes de la API y de las pruebas (familia .NET 10.0.16, `AWSSDK.S3` 4.1.4.3, `Microsoft.NET.Test.Sdk` 18.13.0, `xunit.runner.visualstudio` 4.0.2, `coverlet.collector` 10.1.1), `dotnet-ef` 10.0.16 e imágenes del `api/Dockerfile` (SDK 10.0.405, aspnet 10.0.16). Detalle en plan.md.
 - **Línea base:** la ejecución con xUnit en el commit de referencia. Incluye el incremento 1 del plan 003 (pruebas de contrato en `eed0350`) y el plan 004 antes de añadir RF-09: 435 casos, todos superados (316 de `9d5cc03` + 119 nuevos). T-02 la repitió con los paquetes actualizados: 435 de 435 y la misma lista de casos. Es la referencia de todos los recuentos.
 
 ## Requisitos funcionales
@@ -60,8 +60,8 @@ Términos:
 ### RF-04 Paralelismo y aislamiento
 
 - Las 32 clases de prueba llevan `[NotInParallel(nameof(<Clase>))]`, con el nombre de la propia clase como clave. Sus casos se ejecutan en serie entre sí y en paralelo con los de otras clases, como en xUnit, donde cada clase es una colección.
-- **Tandas.** Las 18 clases con fixture llevan además `[ParallelGroup(Tandas.Tn)]`, con 4 clases como máximo por tanda. TUnit ejecuta las tandas una tras otra y, dentro de cada una, sus clases en paralelo. Las fixtures de una tanda se crean al empezarla y se liberan al terminarla. Sin tandas, TUnit intercala las clases y mantiene vivas casi todas las fixtures durante casi toda la suite, y bajar el límite no lo evita (medido; ver plan.md).
-  - Composición: las clases se ordenan por la duración de la línea base (T-03), de mayor a menor, y se agrupan de 4 en 4 consecutivas.
+- **Tandas.** Las 18 clases con fixture llevan además `[ParallelGroup(Tandas.Tn)]`, con 6 clases como máximo por tanda. TUnit ejecuta las tandas una tras otra y, dentro de cada una, sus clases en paralelo. Las fixtures de una tanda se crean al empezarla y se liberan al terminarla. Sin tandas, TUnit intercala las clases y mantiene vivas casi todas las fixtures durante casi toda la suite, y bajar el límite no lo evita (medido; ver plan.md).
+  - Composición: las clases se ordenan por la duración de la línea base (T-03), de mayor a menor, y se agrupan de 6 en 6 consecutivas (3 tandas, T1 a T3; ver la historia en la decisión del 2026-12-11 de abajo).
   - Las 14 clases sin fixture no llevan tanda.
 - Un atributo de ensamblado `[assembly: ParallelLimiter<ProcessorCountLimit>]` limita el total de casos simultáneos a `Environment.ProcessorCount`, como el `maxParallelThreads` por defecto de xUnit 2.
 - No se usan `[Retry]`, `[Timeout]` ni `[Skip]`. `[ParallelGroup]` solo se usa para las tandas.
@@ -71,8 +71,9 @@ Términos:
 
 - El número de `[NotInParallel(nameof(` es igual al número de clases con `[Test]` (32 más las que añada el incremento 1 del plan 003, si las hay). Se comprueba con `grep`.
 - Dado `LiveKitRealTests` (dos casos que usan `TestcontainersSettings.ExposeHostPortsAsync`, `LiveKitRealTests.cs:60`), cuando se ejecuta la suite, entonces sus casos no se solapan.
-- Con el contador temporal de T-07 y T-13, el máximo de fábricas de clase vivas a la vez es ≤ 4, o el tamaño de tanda que se acuerde en la contingencia. El total de `ApiFactory` vivas, contando las que crean los casos, puede superarlo: cada clase con fixture que crea fábricas propias suma como mucho una (un caso en curso, con `await using`). Con la composición de T-03 son `ValidationContractTests` y `MessageTests` en T1 (pico 6), `AccountTests`, `HubTests` y `VoiceTokenTests` en T2 (pico 7) y `AuthTests` en T3 (pico 5), así que el máximo posible es 4 + 3 = 7 (detalle con `ruta:línea` en plan.md, «Por qué este paralelismo»). Si se mide más, se explica qué casos lo causan.
-- Ninguna tanda tiene más de 4 clases, y toda clase con fixture tiene una.
+- Con el contador temporal de T-07 y T-13, el máximo de fábricas de clase vivas a la vez es ≤ 6 (tandas de 6). El total de `ApiFactory` vivas, contando las que crean los casos, puede superarlo: cada clase con fixture que crea fábricas propias suma como mucho una (un caso en curso, con `await using`). Con tandas de 6 son `ValidationContractTests`, `MessageTests` y `AccountTests` en T1 (pico 9), `HubTests`, `VoiceTokenTests` y `AuthTests` en T2 (pico 9) y ninguna en T3 (pico 6), así que el máximo posible es 6 + 3 = 9 (detalle con `ruta:línea` en plan.md, «Por qué este paralelismo»). Si se mide más, se explica qué casos lo causan.
+  - **Decisión (2026-12-11):** con tandas de 4 la media fue 1,76 veces la línea base; el usuario eligió la contingencia 1 (tandas de 6, 3 tandas) y, tras medir 97,7 s (1,55 veces los 63 s de xUnit), la aceptó como diferencia asumida: los 3 s por encima del umbral de 1,5 caben en la dispersión entre ejecuciones (unos 10 s). Rige ahora: tandas de 6, como mucho 6 fábricas de clase vivas y pico total de 9 en T1 y T2 (medido: 8 en T1, 9 en T2, 6 en T3).
+- Ninguna tanda tiene más de 6 clases, y toda clase con fixture tiene una.
 - No aparecen «too many clients» de PostgreSQL ni tiempos agotados de `HubProbe.WaitForAsync` en las tres ejecuciones de RNF-03.
 
 ### RF-05 Conversión de atributos y datos
@@ -113,7 +114,7 @@ Cada `Assert.*` de xUnit pasa a `await Assert.That(...)` con una semántica igua
 | `Assert.DoesNotContain(sub, s, StringComparison.OrdinalIgnoreCase)` (`ChannelE2eeTests.cs:153`, `ModerationTests.cs:231`) | `await Assert.That(s).DoesNotContain(sub).IgnoringCase()` | Sin `IgnoringCase()` la comprobación sería más débil (comprobado que existe y falla con otra capitalización) |
 | `Assert.Contains(sub, s)`, `StartsWith(sub, s)`, `EndsWith(sub, s)` | `Assert.That(s).Contains(sub)`, `StartsWith(sub)`, `EndsWith(sub)` | El orden de los argumentos se invierte |
 | `Assert.InRange(v, lo, hi)` | `Assert.That(v).IsBetween(lo, hi)` | Inclusivo en ambos extremos, como xUnit |
-| `Assert.IsType<T>(o)` | `IsTypeOf<T>()` | Tipo exacto en ambos |
+| `Assert.IsType<T>(o)` | `IsOfType(typeof(T))` | Tipo exacto en ambos. `IsTypeOf<T>()` de TUnit 1.91.0 acepta derivadas (verificado), así que no equivale |
 | `await Assert.ThrowsAsync<T>(f)` | `await Assert.That(f).ThrowsExactly<T>()` | Tipo exacto en ambos |
 | `Assert.ThrowsAny<T>` / `ThrowsAnyAsync<T>` | `await Assert.That(f).Throws<T>()` | Devuelve `T?`: se usa `!` si se lee la excepción (`MetricsTests.cs:71-72`) |
 | `Assert.All(c, x => Assert.…)` | `foreach (var x in c) await Assert.That(…)…` | |
@@ -175,7 +176,7 @@ Cada componente nuevo o modificado de la API tiene pruebas de estas categorías:
 |---|---|---|---|---|
 | 1 | Camino exitoso (happy path) | Sí | Que el componente funciona con datos válidos | Crear un mensaje válido devuelve 201 con autor e id (`MessageTests.cs:22`) |
 | 2 | Validaciones y reglas de negocio | Sí | Restricciones y reglas del dominio | Un nombre de canal o de servidor de 101 caracteres da 400 (`PermissionTests.cs:92,119`); `e2ee` en un canal de texto se rechaza (`ChannelE2eeTests`) |
-| 3 | Casos límite | Sí | Valores extremos, fronteras y situaciones poco habituales | Un nombre de exactamente 100 caracteres se acepta y uno de 101 no (la frontera de 100 aún no tiene prueba); listas vacías, valores nulos, caducidad en el instante exacto con reloj fijo (`ValidationContractTests`, `CreateInvite_caducidad_en_la_frontera_exacta_con_reloj_fijo`) |
+| 3 | Casos límite | Sí | Valores extremos, fronteras y situaciones poco habituales | Un nombre de exactamente 100 caracteres se acepta y uno de 101 no (la frontera de 100 está cubierta en `ValidationContractTests`, «Fronteras del lado válido»: `CreateServer_nombre_en_el_limite`, `RenameServer_nombre_de_100_caracteres`, `CreateChannel_posicion_en_el_limite_y_nombre_de_100_caracteres` y `UpdateChannel_posicion_en_el_limite_y_nombre_de_100_caracteres`); listas vacías, valores nulos, caducidad en el instante exacto con reloj fijo (`ValidationContractTests`, `CreateInvite_caducidad_en_la_frontera_exacta_con_reloj_fijo`) |
 | 4 | Manejo de errores y excepciones | Sí | Que los errores se controlan bien | LiveKit caído con `FakeLiveKitRooms.Fail` (`ChannelE2eeTests.cs:106`, `ModerationTests.cs:456`); entidad inexistente da 404; datos inválidos dan `ValidationProblem` |
 | 5 | Comportamientos negativos | Sí | Que se rechaza lo que no se debe permitir | Un usuario que no es miembro recibe 404 y un Member recibe 403 en una acción de Admin (`PermissionTests.cs:18,31`) |
 | 6 | Interacciones y dependencias | Según el componente | Que las dependencias se usan bien y con los parámetros esperados | Llamadas registradas en `FakeLiveKitRooms` (`Rooms.Count(...)`, p. ej. `ModerationTests.cs:79-80`); estado del almacén con `IObjectStorage.GetSizeAsync` (`AttachmentTests.cs:213,220`); que no se publica el evento de SignalR si falla la validación (`HubProbe.AssertNoneAsync`, `Support/HubProbe.cs:86`) |

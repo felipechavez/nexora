@@ -34,7 +34,8 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: dotnet build api/Nexora.slnx
-      # Las pruebas usan Testcontainers (PostgreSQL, Redis, MinIO y LiveKit): los runners de ubuntu-latest traen Docker.
+      # Las pruebas usan TUnit sobre Microsoft.Testing.Platform (lo activa el global.json de la raíz) y Testcontainers
+      # (PostgreSQL, Redis, MinIO y LiveKit): los runners de ubuntu-latest traen Docker.
       - run: dotnet test api/Nexora.slnx --no-build
 
   web:

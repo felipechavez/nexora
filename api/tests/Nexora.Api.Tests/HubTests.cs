@@ -9,7 +9,10 @@ using StackExchange.Redis;
 
 namespace Nexora.Api.Tests;
 
-public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
+[ClassDataSource<ApiFactory>(Shared = SharedType.PerClass)]
+[NotInParallel(nameof(HubTests))]
+[ParallelGroup(Tandas.T2)]
+public class HubTests(ApiFactory factory)
 {
     private static string Messages(World w) => $"{w.Base}/channels/{w.GeneralChannelId}/messages";
 
@@ -19,18 +22,18 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
     private static Func<JsonElement, bool> User(Guid id) =>
         p => p.GetProperty("userId").GetGuid() == id;
 
-    [Fact]
+    [Test]
     public async Task Rechaza_la_conexion_sin_token_o_con_token_invalido()
     {
         var anonymous = await HubProbe.TryConnectAsync(factory, null);
-        Assert.IsType<HttpRequestException>(anonymous);
-        Assert.Equal(HttpStatusCode.Unauthorized, ((HttpRequestException)anonymous).StatusCode);
+        await Assert.That(anonymous).IsOfType(typeof(HttpRequestException));
+        await Assert.That(((HttpRequestException)anonymous!).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
 
         var forged = await HubProbe.TryConnectAsync(factory, "esto.no.es-un-jwt");
-        Assert.Equal(HttpStatusCode.Unauthorized, (forged as HttpRequestException)?.StatusCode);
+        await Assert.That((forged as HttpRequestException)?.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Fact]
+    [Test]
     public async Task Recibe_MessageCreated_Updated_y_Deleted_del_servidor()
     {
         var w = await World.CreateAsync(factory);
@@ -40,20 +43,20 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
         var message = await created.ReadAsync<Nexora.Api.Messages.MessageDto>();
 
         var evt = await member.WaitForAsync(ChatEvents.MessageCreated, Text("hola desde REST"));
-        Assert.Equal(w.ServerId, evt.GetProperty("serverId").GetGuid());
-        Assert.Equal(message.Id, evt.GetProperty("message").GetProperty("id").GetGuid());
-        Assert.Equal(w.Owner.UserId, evt.GetProperty("message").GetProperty("author").GetProperty("id").GetGuid());
+        await Assert.That(evt.GetProperty("serverId").GetGuid()).IsEqualTo(w.ServerId);
+        await Assert.That(evt.GetProperty("message").GetProperty("id").GetGuid()).IsEqualTo(message.Id);
+        await Assert.That(evt.GetProperty("message").GetProperty("author").GetProperty("id").GetGuid()).IsEqualTo(w.Owner.UserId);
 
         await w.Owner.Patch($"{Messages(w)}/{message.Id}", new { content = "editado" });
         await member.WaitForAsync(ChatEvents.MessageUpdated, Text("editado"));
 
         await w.Owner.Delete($"{Messages(w)}/{message.Id}");
         var deleted = await member.WaitForAsync(ChatEvents.MessageDeleted);
-        Assert.Equal(message.Id, deleted.GetProperty("messageId").GetGuid());
-        Assert.Equal(w.GeneralChannelId, deleted.GetProperty("channelId").GetGuid());
+        await Assert.That(deleted.GetProperty("messageId").GetGuid()).IsEqualTo(message.Id);
+        await Assert.That(deleted.GetProperty("channelId").GetGuid()).IsEqualTo(w.GeneralChannelId);
     }
 
-    [Fact]
+    [Test]
     public async Task No_recibe_eventos_de_servidores_ajenos()
     {
         var a = await World.CreateAsync(factory);
@@ -72,7 +75,7 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await nobody.AssertNoneAsync(ChatEvents.MessageCreated, waitMs: 0);
     }
 
-    [Fact]
+    [Test]
     public async Task Al_ser_expulsado_deja_de_recibir_eventos_de_inmediato()
     {
         var w = await World.CreateAsync(factory);
@@ -83,7 +86,7 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await w.Owner.Post(Messages(w), new { content = "antes" });
         await member.WaitForAsync(ChatEvents.MessageCreated, Text("antes"));
 
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Owner.Delete($"{w.Base}/members/{w.Member.UserId}")).StatusCode);
+        await Assert.That((await w.Owner.Delete($"{w.Base}/members/{w.Member.UserId}")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
 
         // El expulsado se entera de su salida; el resto, también.
         await member.WaitForAsync(ChatEvents.MemberLeft, p => p.GetProperty("userId").GetGuid() == w.Member.UserId);
@@ -95,14 +98,14 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await second.AssertNoneAsync(ChatEvents.MessageCreated, Text("despues"), waitMs: 0);
     }
 
-    [Fact]
+    [Test]
     public async Task Al_abandonar_o_borrarse_el_servidor_las_conexiones_salen_del_grupo()
     {
         var w = await World.CreateAsync(factory);
         await using var leaver = await HubProbe.ConnectAsync(factory, w.Member);
         await using var admin = await HubProbe.ConnectAsync(factory, w.Admin);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Member.Delete($"{w.Base}/members/me")).StatusCode);
+        await Assert.That((await w.Member.Delete($"{w.Base}/members/me")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await admin.WaitForAsync(ChatEvents.MemberLeft, User2(w.Member.UserId));
         await leaver.AssertNoneAsync(ChatEvents.MemberLeft);
 
@@ -110,14 +113,14 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await admin.WaitForAsync(ChatEvents.MessageCreated, Text("tras irse"));
         await leaver.AssertNoneAsync(ChatEvents.MessageCreated, waitMs: 0);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Owner.Delete(w.Base)).StatusCode);
+        await Assert.That((await w.Owner.Delete(w.Base)).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         var deleted = await admin.WaitForAsync(ChatEvents.ServerDeleted);
-        Assert.Equal(w.ServerId, deleted.GetProperty("serverId").GetGuid());
+        await Assert.That(deleted.GetProperty("serverId").GetGuid()).IsEqualTo(w.ServerId);
     }
 
     private static Func<JsonElement, bool> User2(Guid id) => p => p.GetProperty("userId").GetGuid() == id;
 
-    [Fact]
+    [Test]
     public async Task Quien_se_une_con_la_sesion_abierta_recibe_los_eventos_sin_reconectar()
     {
         var w = await World.CreateAsync(factory);
@@ -125,16 +128,16 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await using var newcomer = await HubProbe.ConnectAsync(factory, w.Outsider);
         var invite = await w.CreateInviteAsync();
 
-        Assert.Equal(HttpStatusCode.OK, (await w.Outsider.Post($"/api/invites/{invite.Code}/accept")).StatusCode);
+        await Assert.That((await w.Outsider.Post($"/api/invites/{invite.Code}/accept")).StatusCode).IsEqualTo(HttpStatusCode.OK);
         var joined = await owner.WaitForAsync(ChatEvents.MemberJoined);
-        Assert.Equal(w.Outsider.UserId, joined.GetProperty("member").GetProperty("userId").GetGuid());
-        Assert.Equal("Member", joined.GetProperty("member").GetProperty("role").GetString());
+        await Assert.That(joined.GetProperty("member").GetProperty("userId").GetGuid()).IsEqualTo(w.Outsider.UserId);
+        await Assert.That(joined.GetProperty("member").GetProperty("role").GetString()).IsEqualTo("Member");
 
         await w.Owner.Post(Messages(w), new { content = "bienvenida" });
         await newcomer.WaitForAsync(ChatEvents.MessageCreated, Text("bienvenida"));
     }
 
-    [Fact]
+    [Test]
     public async Task Eventos_de_canales_y_miembros()
     {
         var w = await World.CreateAsync(factory);
@@ -142,24 +145,24 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
         var channel = await w.CreateChannelAsync("charla", "Text");
         var created = await member.WaitForAsync(ChatEvents.ChannelCreated);
-        Assert.Equal(channel.Id, created.GetProperty("channel").GetProperty("id").GetGuid());
-        Assert.Equal("Text", created.GetProperty("channel").GetProperty("type").GetString());
+        await Assert.That(created.GetProperty("channel").GetProperty("id").GetGuid()).IsEqualTo(channel.Id);
+        await Assert.That(created.GetProperty("channel").GetProperty("type").GetString()).IsEqualTo("Text");
 
         await w.Owner.Patch($"{w.Base}/channels/{channel.Id}", new { name = "charla2" });
         var updated = await member.WaitForAsync(ChatEvents.ChannelUpdated);
-        Assert.Equal("charla2", updated.GetProperty("channel").GetProperty("name").GetString());
+        await Assert.That(updated.GetProperty("channel").GetProperty("name").GetString()).IsEqualTo("charla2");
 
         await w.Owner.Delete($"{w.Base}/channels/{channel.Id}");
         var deleted = await member.WaitForAsync(ChatEvents.ChannelDeleted);
-        Assert.Equal(channel.Id, deleted.GetProperty("channelId").GetGuid());
+        await Assert.That(deleted.GetProperty("channelId").GetGuid()).IsEqualTo(channel.Id);
 
         await w.Owner.Patch($"{w.Base}/members/{w.Admin.UserId}", new { role = "Member" });
         var role = await member.WaitForAsync(ChatEvents.MemberRoleChanged);
-        Assert.Equal(w.Admin.UserId, role.GetProperty("userId").GetGuid());
-        Assert.Equal("Member", role.GetProperty("role").GetString());
+        await Assert.That(role.GetProperty("userId").GetGuid()).IsEqualTo(w.Admin.UserId);
+        await Assert.That(role.GetProperty("role").GetString()).IsEqualTo("Member");
     }
 
-    [Fact]
+    [Test]
     public async Task Typing_llega_al_resto_pero_no_a_quien_lo_envia_y_se_limita_a_uno_cada_3_s()
     {
         var w = await World.CreateAsync(factory);
@@ -170,13 +173,13 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await typist.Connection.InvokeAsync("Typing", w.ServerId, w.GeneralChannelId); // dentro de los 3 s: se descarta
 
         var typing = await other.WaitForAsync(ChatEvents.Typing);
-        Assert.Equal(w.ServerId, typing.GetProperty("serverId").GetGuid());
-        Assert.Equal(w.GeneralChannelId, typing.GetProperty("channelId").GetGuid());
-        Assert.Equal(w.Member.UserId, typing.GetProperty("user").GetProperty("id").GetGuid());
-        Assert.Equal("Miembro", typing.GetProperty("user").GetProperty("displayName").GetString());
+        await Assert.That(typing.GetProperty("serverId").GetGuid()).IsEqualTo(w.ServerId);
+        await Assert.That(typing.GetProperty("channelId").GetGuid()).IsEqualTo(w.GeneralChannelId);
+        await Assert.That(typing.GetProperty("user").GetProperty("id").GetGuid()).IsEqualTo(w.Member.UserId);
+        await Assert.That(typing.GetProperty("user").GetProperty("displayName").GetString()).IsEqualTo("Miembro");
         await Task.Delay(500);
-        Assert.Equal(1, other.Count(ChatEvents.Typing));
-        Assert.Equal(0, typist.Count(ChatEvents.Typing));
+        await Assert.That(other.Count(ChatEvents.Typing)).IsEqualTo(1);
+        await Assert.That(typist.Count(ChatEvents.Typing)).IsEqualTo(0);
 
         // Otro canal, otra cuenta atrás.
         var second = await w.CreateChannelAsync("otro", "Text");
@@ -184,7 +187,7 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await other.WaitForAsync(ChatEvents.Typing, p => p.GetProperty("channelId").GetGuid() == second.Id);
     }
 
-    [Fact]
+    [Test]
     public async Task Typing_valida_membresia_y_tipo_de_canal()
     {
         var w = await World.CreateAsync(factory);
@@ -193,14 +196,14 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await using var member = await HubProbe.ConnectAsync(factory, w.Member);
         await using var owner = await HubProbe.ConnectAsync(factory, w.Owner);
 
-        await Assert.ThrowsAsync<HubException>(() => outsider.Connection.InvokeAsync("Typing", w.ServerId, w.GeneralChannelId));
-        await Assert.ThrowsAsync<HubException>(() => member.Connection.InvokeAsync("Typing", w.ServerId, voice.Id));
+        await Assert.That(() => outsider.Connection.InvokeAsync("Typing", w.ServerId, w.GeneralChannelId)).ThrowsExactly<HubException>();
+        await Assert.That(() => member.Connection.InvokeAsync("Typing", w.ServerId, voice.Id)).ThrowsExactly<HubException>();
         var other = await World.CreateAsync(factory);
-        await Assert.ThrowsAsync<HubException>(() => member.Connection.InvokeAsync("Typing", w.ServerId, other.GeneralChannelId));
+        await Assert.That(() => member.Connection.InvokeAsync("Typing", w.ServerId, other.GeneralChannelId)).ThrowsExactly<HubException>();
         await owner.AssertNoneAsync(ChatEvents.Typing);
     }
 
-    [Fact]
+    [Test]
     public async Task Presencia_online_y_offline_con_varias_conexiones()
     {
         var w = await World.CreateAsync(factory);
@@ -212,26 +215,26 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
             return members.Single(m => m.UserId == userId).Online;
         }
 
-        Assert.False(await OnlineInList(w.Member.UserId));
-        Assert.True(await OnlineInList(w.Owner.UserId));
+        await Assert.That(await OnlineInList(w.Member.UserId)).IsFalse();
+        await Assert.That(await OnlineInList(w.Owner.UserId)).IsTrue();
 
         var first = await HubProbe.ConnectAsync(factory, w.Member);
         var online = await owner.WaitForAsync(ChatEvents.PresenceChanged, p => User(w.Member.UserId)(p) && p.GetProperty("online").GetBoolean());
-        Assert.True(online.GetProperty("online").GetBoolean());
-        Assert.True(await OnlineInList(w.Member.UserId));
+        await Assert.That(online.GetProperty("online").GetBoolean()).IsTrue();
+        await Assert.That(await OnlineInList(w.Member.UserId)).IsTrue();
 
         var second = await HubProbe.ConnectAsync(factory, w.Member);
         await first.DisposeAsync();
         await Task.Delay(500);
-        Assert.True(await OnlineInList(w.Member.UserId)); // sigue la otra conexión
-        Assert.Equal(0, owner.Count(ChatEvents.PresenceChanged, p => User(w.Member.UserId)(p) && !p.GetProperty("online").GetBoolean()));
+        await Assert.That(await OnlineInList(w.Member.UserId)).IsTrue(); // sigue la otra conexión
+        await Assert.That(owner.Count(ChatEvents.PresenceChanged, p => User(w.Member.UserId)(p) && !p.GetProperty("online").GetBoolean())).IsEqualTo(0);
 
         await second.DisposeAsync();
         await owner.WaitForAsync(ChatEvents.PresenceChanged, p => User(w.Member.UserId)(p) && !p.GetProperty("online").GetBoolean());
-        Assert.False(await OnlineInList(w.Member.UserId));
+        await Assert.That(await OnlineInList(w.Member.UserId)).IsFalse();
     }
 
-    [Fact]
+    [Test]
     public async Task El_token_de_la_query_y_el_contenido_no_aparecen_en_los_logs()
     {
         await using var traced = new ApiFactory();
@@ -249,17 +252,18 @@ public class HubTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await Task.Delay(200);
 
         var logs = traced.Logs.ToArray();
-        Assert.NotEmpty(logs);
+        await Assert.That(logs).IsNotEmpty();
         // Si falla, el mensaje indica la categoría de la línea (nunca su contenido, que podría ser el secreto).
         var leaks = logs.Where(l => l.Contains(w.Member.AccessToken) || l.Contains("access_token")
             || l.Contains(w.Owner.AccessToken) || l.Contains(secretText)).Select(l => l.Split(':')[0]).ToList();
-        Assert.True(leaks.Count == 0, "Categorías que filtran datos: " + string.Join(", ", leaks));
+        await Assert.That(leaks.Count == 0).IsTrue().Because("Categorías que filtran datos: " + string.Join(", ", leaks));
     }
 }
 
+[NotInParallel(nameof(LogPrivacyTests))]
 public class LogPrivacyTests
 {
-    [Fact]
+    [Test]
     public async Task Una_regla_de_log_especifica_de_proveedor_no_reactiva_el_log_de_peticiones()
     {
         await using var traced = new ApiFactory();
@@ -273,14 +277,17 @@ public class LogPrivacyTests
         await Task.Delay(200);
 
         var logs = traced.Logs.ToArray();
-        Assert.NotEmpty(logs);
-        Assert.DoesNotContain(logs, l => l.Contains(w.Member.AccessToken) || l.Contains("access_token"));
+        await Assert.That(logs).IsNotEmpty();
+        await Assert.That(logs).DoesNotContain(l => l.Contains(w.Member.AccessToken) || l.Contains("access_token"));
     }
 }
 
-public class PresenceReaperTests(ApiFactory factory) : IClassFixture<ApiFactory>
+[ClassDataSource<ApiFactory>(Shared = SharedType.PerClass)]
+[NotInParallel(nameof(PresenceReaperTests))]
+[ParallelGroup(Tandas.T3)]
+public class PresenceReaperTests(ApiFactory factory)
 {
-    [Fact]
+    [Test]
     public async Task Una_instancia_caida_no_deja_usuarios_online_para_siempre()
     {
         var w = await World.CreateAsync(factory);
@@ -292,20 +299,15 @@ public class PresenceReaperTests(ApiFactory factory) : IClassFixture<ApiFactory>
             factory.Services.GetRequiredService<IConnectionMultiplexer>(),
             factory.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Nexora.Api.Common.RedisOptions>>(),
             factory.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Nexora.Api.Common.PresenceOptions>>(), past);
-        Assert.True(await ghost.RegisterAsync("conexion-fantasma", w.Member.UserId));
+        await Assert.That(await ghost.RegisterAsync("conexion-fantasma", w.Member.UserId)).IsTrue();
 
         var live = factory.Services.GetRequiredService<RealtimeState>();
-        Assert.Empty(await live.GetConnectionsAsync(w.Member.UserId)); // ya caducada: no cuenta como conectada
+        await Assert.That(await live.GetConnectionsAsync(w.Member.UserId)).IsEmpty(); // ya caducada: no cuenta como conectada
 
         var heartbeat = factory.Services.GetRequiredService<PresenceHeartbeatService>();
         await heartbeat.RunOnceAsync();
 
         await owner.WaitForAsync(ChatEvents.PresenceChanged,
             p => p.GetProperty("userId").GetGuid() == w.Member.UserId && !p.GetProperty("online").GetBoolean());
-    }
-
-    private sealed class FixedTime(DateTimeOffset now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => now;
     }
 }

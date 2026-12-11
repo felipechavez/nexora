@@ -15,6 +15,7 @@ using Nexora.Api.Auth;
 using Nexora.Api.Data;
 using Nexora.Api.Servers;
 using Nexora.Api.Voice;
+using TUnit.Core.Interfaces;
 
 namespace Nexora.Api.Tests.Support;
 
@@ -30,7 +31,7 @@ public static class Json
 }
 
 /// <summary>API real contra un PostgreSQL real, con su propia base de datos.</summary>
-public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncInitializer
 {
     public const string TestPass = "correct-horse-battery";
 
@@ -76,8 +77,6 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         Settings["S3:Bucket"] = "t" + Guid.NewGuid().ToString("N")[..20];
     }
 
-    Task IAsyncLifetime.DisposeAsync() => Task.CompletedTask;
-
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Production");
@@ -119,7 +118,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 DisplayName = displayName, CreatedAt = DateTimeOffset.UtcNow,
             };
             var result = await users.CreateAsync(user, TestPass);
-            Assert.True(result.Succeeded);
+            await Assert.That(result.Succeeded).IsTrue();
         }
         return await LoginAsync(email, TestPass);
     }
@@ -128,7 +127,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         var http = CreateAnonymous();
         var response = await http.PostAsJsonAsync("/api/auth/login", new { email, password = pass });
-        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        await Assert.That(response.StatusCode).IsEqualTo(System.Net.HttpStatusCode.OK);
         return await Session.FromAuthAsync(http, response);
     }
 

@@ -40,44 +40,45 @@ public static class TestImages
     public static byte[] Svg() => Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"></svg>");
 }
 
+[NotInParallel(nameof(AvatarImagesTests))]
 public class AvatarImagesTests
 {
-    [Fact]
-    public void Reconoce_png_jpeg_y_webp_por_sus_bytes()
+    [Test]
+    public async Task Reconoce_png_jpeg_y_webp_por_sus_bytes()
     {
-        Assert.Equal("image/png", AvatarImages.Detect(TestImages.Png()));
-        Assert.Equal("image/jpeg", AvatarImages.Detect(TestImages.Jpeg()));
-        Assert.Equal("image/webp", AvatarImages.Detect(TestImages.WebP()));
+        await Assert.That(AvatarImages.Detect(TestImages.Png())).IsEqualTo("image/png");
+        await Assert.That(AvatarImages.Detect(TestImages.Jpeg())).IsEqualTo("image/jpeg");
+        await Assert.That(AvatarImages.Detect(TestImages.WebP())).IsEqualTo("image/webp");
     }
 
-    [Fact]
-    public void Rechaza_gif_svg_y_vacio()
+    [Test]
+    public async Task Rechaza_gif_svg_y_vacio()
     {
-        Assert.Null(AvatarImages.Detect(TestImages.Gif()));
-        Assert.Null(AvatarImages.Detect(TestImages.Svg()));
-        Assert.Null(AvatarImages.Detect([]));
-        Assert.Null(AvatarImages.Detect(Encoding.ASCII.GetBytes("no soy una imagen en absoluto, ni de lejos")));
+        await Assert.That(AvatarImages.Detect(TestImages.Gif())).IsNull();
+        await Assert.That(AvatarImages.Detect(TestImages.Svg())).IsNull();
+        await Assert.That(AvatarImages.Detect([])).IsNull();
+        await Assert.That(AvatarImages.Detect(Encoding.ASCII.GetBytes("no soy una imagen en absoluto, ni de lejos"))).IsNull();
     }
 
-    [Fact]
-    public void Rechaza_cuerpos_truncados()
+    [Test]
+    public async Task Rechaza_cuerpos_truncados()
     {
         var png = TestImages.Png();
         var jpeg = TestImages.Jpeg();
         var webp = TestImages.WebP();
-        Assert.Null(AvatarImages.Detect(png.AsSpan(0, png.Length - 1)));
-        Assert.Null(AvatarImages.Detect(png.AsSpan(0, 8)));
-        Assert.Null(AvatarImages.Detect(jpeg.AsSpan(0, jpeg.Length - 1)));
-        Assert.Null(AvatarImages.Detect(jpeg.AsSpan(0, 3)));
-        Assert.Null(AvatarImages.Detect(webp.AsSpan(0, webp.Length - 1)));
-        Assert.Null(AvatarImages.Detect(webp.AsSpan(0, 12)));
+        await Assert.That(AvatarImages.Detect(png.AsSpan(0, png.Length - 1))).IsNull();
+        await Assert.That(AvatarImages.Detect(png.AsSpan(0, 8))).IsNull();
+        await Assert.That(AvatarImages.Detect(jpeg.AsSpan(0, jpeg.Length - 1))).IsNull();
+        await Assert.That(AvatarImages.Detect(jpeg.AsSpan(0, 3))).IsNull();
+        await Assert.That(AvatarImages.Detect(webp.AsSpan(0, webp.Length - 1))).IsNull();
+        await Assert.That(AvatarImages.Detect(webp.AsSpan(0, 12))).IsNull();
     }
 
-    [Fact]
-    public void La_clave_usa_los_ids_sin_guiones()
+    [Test]
+    public async Task La_clave_usa_los_ids_sin_guiones()
     {
         var user = Guid.NewGuid();
         var avatar = Guid.NewGuid();
-        Assert.Equal($"avatars/{user:N}/{avatar:N}", AvatarImages.Key(user, avatar));
+        await Assert.That(AvatarImages.Key(user, avatar)).IsEqualTo($"avatars/{user:N}/{avatar:N}");
     }
 }

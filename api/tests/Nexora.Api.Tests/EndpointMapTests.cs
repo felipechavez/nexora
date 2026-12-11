@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Nexora.Api.Tests.Support;
+using TUnit.Assertions.Enums;
 
 namespace Nexora.Api.Tests;
 
@@ -14,7 +15,10 @@ namespace Nexora.Api.Tests;
 /// se enrutan igual, y según cómo se construya el grupo (sufijo vacío o ausente) el texto crudo cambia sin que cambie la ruta
 /// pública. Así reorganizar los grupos no obliga a tocar la lista esperada.
 /// </summary>
-public class EndpointMapTests(ApiFactory factory) : IClassFixture<ApiFactory>
+[ClassDataSource<ApiFactory>(Shared = SharedType.PerClass)]
+[NotInParallel(nameof(EndpointMapTests))]
+[ParallelGroup(Tandas.T3)]
+public class EndpointMapTests(ApiFactory factory)
 {
     private const string S = "/api/servers/{serverId:guid}";
     private const string Ch = S + "/channels/{channelId:guid}";
@@ -97,14 +101,12 @@ public class EndpointMapTests(ApiFactory factory) : IClassFixture<ApiFactory>
             return Row(method, e.RoutePattern.RawText!, access, limit);
         });
 
-    [Fact]
-    public void El_inventario_de_endpoints_es_el_esperado()
+    [Test]
+    public async Task El_inventario_de_endpoints_es_el_esperado()
     {
         // 49 filas de RF-05 + health + webhook + hub + negotiate, sin repetidos.
-        Assert.Equal(53, Expected.Length);
-        Assert.Equal(Expected.Length, Expected.Distinct().Count());
-        Assert.Equal(
-            Expected.Order(StringComparer.Ordinal).ToList(),
-            Actual().Order(StringComparer.Ordinal).ToList());
+        await Assert.That(Expected.Length).IsEqualTo(53);
+        await Assert.That(Expected.Distinct().Count()).IsEqualTo(Expected.Length);
+        await Assert.That(Actual().Order(StringComparer.Ordinal).ToList()).IsEquivalentTo(Expected.Order(StringComparer.Ordinal).ToList(), CollectionOrdering.Matching);
     }
 }

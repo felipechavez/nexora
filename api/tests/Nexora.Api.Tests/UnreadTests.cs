@@ -4,7 +4,10 @@ using Nexora.Api.Tests.Support;
 
 namespace Nexora.Api.Tests;
 
-public class UnreadTests(ApiFactory factory) : IClassFixture<ApiFactory>
+[ClassDataSource<ApiFactory>(Shared = SharedType.PerClass)]
+[NotInParallel(nameof(UnreadTests))]
+[ParallelGroup(Tandas.T3)]
+public class UnreadTests(ApiFactory factory)
 {
     private static string Url(World w, Guid? channel = null) =>
         $"{w.Base}/channels/{channel ?? w.GeneralChannelId}/messages";
@@ -12,7 +15,7 @@ public class UnreadTests(ApiFactory factory) : IClassFixture<ApiFactory>
     private static async Task<MessageDto> SendAsync(World w, Session who, string content, Guid? channel = null)
     {
         var response = await who.Post(Url(w, channel), new { content });
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Created);
         return await response.ReadAsync<MessageDto>();
     }
 
@@ -25,7 +28,7 @@ public class UnreadTests(ApiFactory factory) : IClassFixture<ApiFactory>
     private static Task<HttpResponseMessage> MarkRead(World w, Session who, Guid messageId, Guid? channel = null) =>
         who.SendAsync(HttpMethod.Put, $"{w.Base}/channels/{channel ?? w.GeneralChannelId}/read", new { messageId });
 
-    [Fact]
+    [Test]
     public async Task Cuenta_mensajes_de_otros_y_menciones_y_solo_avanza()
     {
         var w = await World.CreateAsync(factory);
@@ -38,37 +41,37 @@ public class UnreadTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await w.Owner.Delete($"{Url(w)}/{deleted.Id}");
 
         var unread = await UnreadOf(w, w.Member);
-        Assert.Equal(3, unread.UnreadCount);
-        Assert.Equal(1, unread.MentionCount);
+        await Assert.That(unread.UnreadCount).IsEqualTo(3);
+        await Assert.That(unread.MentionCount).IsEqualTo(1);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await MarkRead(w, w.Member, m2.Id)).StatusCode);
+        await Assert.That((await MarkRead(w, w.Member, m2.Id)).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         unread = await UnreadOf(w, w.Member);
-        Assert.Equal(1, unread.UnreadCount);
-        Assert.Equal(0, unread.MentionCount);
+        await Assert.That(unread.UnreadCount).IsEqualTo(1);
+        await Assert.That(unread.MentionCount).IsEqualTo(0);
 
         // Marcar uno anterior no retrocede.
-        Assert.Equal(HttpStatusCode.NoContent, (await MarkRead(w, w.Member, m1.Id)).StatusCode);
-        Assert.Equal(1, (await UnreadOf(w, w.Member)).UnreadCount);
+        await Assert.That((await MarkRead(w, w.Member, m1.Id)).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That((await UnreadOf(w, w.Member)).UnreadCount).IsEqualTo(1);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await MarkRead(w, w.Member, m3.Id)).StatusCode);
-        Assert.Equal(0, (await UnreadOf(w, w.Member)).UnreadCount);
+        await Assert.That((await MarkRead(w, w.Member, m3.Id)).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That((await UnreadOf(w, w.Member)).UnreadCount).IsEqualTo(0);
         // Cada usuario tiene su estado.
-        Assert.Equal(3, (await UnreadOf(w, w.Admin)).UnreadCount);
+        await Assert.That((await UnreadOf(w, w.Admin)).UnreadCount).IsEqualTo(3);
     }
 
-    [Fact]
-    public void Id_minimo_por_fecha_ordena_como_postgres_y_acota_los_mensajes_posteriores()
+    [Test]
+    public async Task Id_minimo_por_fecha_ordena_como_postgres_y_acota_los_mensajes_posteriores()
     {
         var at = DateTimeOffset.UtcNow;
         var min = MessageSupport.MinIdAt(at);
-        Assert.Equal(7, min.ToString()[14] - '0');
-        Assert.True(MessageSupport.Compare(min, MessageSupport.NextId(TimeProvider.System)) < 0);
-        Assert.True(MessageSupport.Compare(min, Guid.CreateVersion7(at.AddMilliseconds(-5))) > 0);
-        Assert.True(MessageSupport.Compare(min, Guid.CreateVersion7(at)) <= 0);
-        Assert.True(MessageSupport.Compare(MessageSupport.MinIdAt(at.AddSeconds(1)), min) > 0);
+        await Assert.That(min.ToString()[14] - '0').IsEqualTo(7);
+        await Assert.That(MessageSupport.Compare(min, MessageSupport.NextId(TimeProvider.System)) < 0).IsTrue();
+        await Assert.That(MessageSupport.Compare(min, Guid.CreateVersion7(at.AddMilliseconds(-5))) > 0).IsTrue();
+        await Assert.That(MessageSupport.Compare(min, Guid.CreateVersion7(at)) <= 0).IsTrue();
+        await Assert.That(MessageSupport.Compare(MessageSupport.MinIdAt(at.AddSeconds(1)), min) > 0).IsTrue();
     }
 
-    [Fact]
+    [Test]
     public async Task Marcar_leido_valida_mensaje_canal_y_membresia()
     {
         var w = await World.CreateAsync(factory);
@@ -76,15 +79,15 @@ public class UnreadTests(ApiFactory factory) : IClassFixture<ApiFactory>
         var other = await World.CreateAsync(factory);
         var foreign = await SendAsync(other, other.Owner, "ajeno");
 
-        Assert.Equal(HttpStatusCode.NotFound, (await MarkRead(w, w.Member, foreign.Id)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await MarkRead(w, w.Outsider, message.Id)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await w.Member.SendAsync(HttpMethod.Put, $"{w.Base}/channels/{w.GeneralChannelId}/read", new { })).StatusCode);
+        await Assert.That((await MarkRead(w, w.Member, foreign.Id)).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await MarkRead(w, w.Outsider, message.Id)).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await w.Member.SendAsync(HttpMethod.Put, $"{w.Base}/channels/{w.GeneralChannelId}/read", new { })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         var voice = await w.CreateChannelAsync();
-        Assert.Equal(HttpStatusCode.BadRequest, (await MarkRead(w, w.Member, message.Id, voice.Id)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await w.Outsider.Get($"{w.Base}/unread")).StatusCode);
+        await Assert.That((await MarkRead(w, w.Member, message.Id, voice.Id)).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await w.Outsider.Get($"{w.Base}/unread")).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
     }
 
-    [Fact]
+    [Test]
     public async Task Usuario_recien_unido_solo_cuenta_desde_que_entro()
     {
         var w = await World.CreateAsync(factory);
@@ -92,19 +95,19 @@ public class UnreadTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
         await Task.Delay(20);
         var invite = await w.CreateInviteAsync();
-        Assert.Equal(HttpStatusCode.OK, (await w.Outsider.Post($"/api/invites/{invite.Code}/accept")).StatusCode);
+        await Assert.That((await w.Outsider.Post($"/api/invites/{invite.Code}/accept")).StatusCode).IsEqualTo(HttpStatusCode.OK);
 
         var channelUnread = await UnreadOf(w, w.Outsider);
-        Assert.Equal(0, channelUnread.UnreadCount);
-        Assert.Equal(0, channelUnread.MentionCount);
+        await Assert.That(channelUnread.UnreadCount).IsEqualTo(0);
+        await Assert.That(channelUnread.MentionCount).IsEqualTo(0);
 
         await SendAsync(w, w.Owner, $"nuevo <@{w.Outsider.UserId}>");
         channelUnread = await UnreadOf(w, w.Outsider);
-        Assert.Equal(1, channelUnread.UnreadCount);
-        Assert.Equal(1, channelUnread.MentionCount);
+        await Assert.That(channelUnread.UnreadCount).IsEqualTo(1);
+        await Assert.That(channelUnread.MentionCount).IsEqualTo(1);
     }
 
-    [Fact]
+    [Test]
     public async Task El_conteo_se_corta_en_100_y_los_canales_de_voz_no_cuentan()
     {
         var w = await World.CreateAsync(factory);
@@ -121,7 +124,7 @@ public class UnreadTests(ApiFactory factory) : IClassFixture<ApiFactory>
         var voice = await w.CreateChannelAsync();
 
         var all = await (await w.Member.Get($"{w.Base}/unread")).ReadAsync<List<UnreadResponse>>();
-        Assert.Equal(100, all.Single().UnreadCount);
-        Assert.DoesNotContain(all, u => u.ChannelId == voice.Id);
+        await Assert.That(all.Single().UnreadCount).IsEqualTo(100);
+        await Assert.That(all).DoesNotContain(u => u.ChannelId == voice.Id);
     }
 }

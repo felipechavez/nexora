@@ -15,6 +15,7 @@ using Nexora.Api.Tests.Support;
 
 namespace Nexora.Api.Tests;
 
+[NotInParallel(nameof(HubResilienceTests))]
 public class HubResilienceTests
 {
     private static string Messages(World w) => $"{w.Base}/channels/{w.GeneralChannelId}/messages";
@@ -49,7 +50,7 @@ public class HubResilienceTests
 
     // ---- 1. OnConnectedAsync que falla ----
 
-    [Fact]
+    [Test]
     public async Task Si_OnConnected_falla_la_conexion_no_queda_registrada_ni_online()
     {
         var fault = new MembershipFault();
@@ -61,25 +62,25 @@ public class HubResilienceTests
         await using var failed = await HubProbe.ConnectAsync(f, w.Member, waitReady: false);
 
         // El servidor cierra la conexión tras el fallo (la limpieza ya se hizo antes de relanzar).
-        Assert.True(await EventuallyAsync(() => Task.FromResult(failed.Connection.State == HubConnectionState.Disconnected)));
-        Assert.True(await EventuallyAsync(async () =>
-            state.LocalConnectionCount == 0 && (await state.GetConnectionsAsync(w.Member.UserId)).Length == 0),
-            "la conexión sigue registrada");
-        Assert.False(await IsOnlineAsync(w, w.Member.UserId));
+        await Assert.That(await EventuallyAsync(() => Task.FromResult(failed.Connection.State == HubConnectionState.Disconnected))).IsTrue();
+        await Assert.That(await EventuallyAsync(async () =>
+            state.LocalConnectionCount == 0 && (await state.GetConnectionsAsync(w.Member.UserId)).Length == 0)).IsTrue()
+            .Because("la conexión sigue registrada");
+        await Assert.That(await IsOnlineAsync(w, w.Member.UserId)).IsFalse();
 
         // Ni siquiera el latido la resucita.
         await f.Services.GetRequiredService<PresenceHeartbeatService>().RunOnceAsync();
-        Assert.Empty(await state.GetConnectionsAsync(w.Member.UserId));
-        Assert.False(await IsOnlineAsync(w, w.Member.UserId));
+        await Assert.That(await state.GetConnectionsAsync(w.Member.UserId)).IsEmpty();
+        await Assert.That(await IsOnlineAsync(w, w.Member.UserId)).IsFalse();
 
         // Y el usuario puede conectar con normalidad después.
         await using var ok = await HubProbe.ConnectAsync(f, w.Member);
-        Assert.True(await IsOnlineAsync(w, w.Member.UserId));
+        await Assert.That(await IsOnlineAsync(w, w.Member.UserId)).IsTrue();
     }
 
     // ---- 2. Carrera entre conectar y expulsar ----
 
-    [Fact]
+    [Test]
     public async Task Expulsion_durante_la_conexion_no_deja_al_ex_miembro_en_el_grupo()
     {
         var fault = new MembershipFault();
@@ -90,8 +91,8 @@ public class HubResilienceTests
         // La conexión del expulsado lee sus membresías (aún es miembro) y se queda esperando.
         fault.Mode = "delay";
         var connecting = HubProbe.ConnectAsync(f, w.Member);
-        Assert.True(await fault.Entered.WaitAsync(10_000));
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Owner.Delete($"{w.Base}/members/{w.Member.UserId}")).StatusCode);
+        await Assert.That(await fault.Entered.WaitAsync(10_000)).IsTrue();
+        await Assert.That((await w.Owner.Delete($"{w.Base}/members/{w.Member.UserId}")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         fault.Release.Release();
         await using var member = await connecting;
 
@@ -117,7 +118,7 @@ public class HubResilienceTests
         });
     }
 
-    [Fact]
+    [Test]
     public async Task La_conexion_se_cierra_al_caducar_el_jwt_y_se_puede_reconectar_con_otro()
     {
         await using var f = await FactoryAsync();
@@ -129,17 +130,17 @@ public class HubResilienceTests
         probe.Connection.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
 
         await Task.Delay(1000);
-        Assert.Equal(HubConnectionState.Connected, probe.Connection.State); // aún no ha caducado
+        await Assert.That(probe.Connection.State).IsEqualTo(HubConnectionState.Connected); // aún no ha caducado
 
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.True(DateTime.UtcNow - started >= TimeSpan.FromSeconds(2), "se cerró antes de tiempo");
-        Assert.True(await EventuallyAsync(async () => !await IsOnlineAsync(w, w.Member.UserId)));
+        await Assert.That(DateTime.UtcNow - started >= TimeSpan.FromSeconds(2)).IsTrue().Because("se cerró antes de tiempo");
+        await Assert.That(await EventuallyAsync(async () => !await IsOnlineAsync(w, w.Member.UserId))).IsTrue();
 
         await using var again = await HubProbe.ConnectAsync(f, w.Member);
-        Assert.True(await IsOnlineAsync(w, w.Member.UserId));
+        await Assert.That(await IsOnlineAsync(w, w.Member.UserId)).IsTrue();
     }
 
-    [Fact]
+    [Test]
     public async Task La_reconciliacion_saca_del_grupo_a_quien_ya_no_es_miembro()
     {
         await using var f = await FactoryAsync();
@@ -153,14 +154,14 @@ public class HubResilienceTests
         await member.WaitForAsync(ChatEvents.MessageCreated, Text("antes de reconciliar")); // el fallo existe
 
         var fixes = await f.Services.GetRequiredService<GroupReconciliationService>().RunOnceAsync(default);
-        Assert.True(fixes >= 1);
+        await Assert.That(fixes >= 1).IsTrue();
 
         await w.Owner.Post(Messages(w), new { content = "despues de reconciliar" });
         await owner.WaitForAsync(ChatEvents.MessageCreated, Text("despues de reconciliar"));
         await member.AssertNoneAsync(ChatEvents.MessageCreated, Text("despues de reconciliar"));
     }
 
-    [Fact]
+    [Test]
     public async Task La_reconciliacion_anade_al_grupo_a_quien_es_miembro_y_no_lo_estaba()
     {
         await using var f = await FactoryAsync();
@@ -168,17 +169,17 @@ public class HubResilienceTests
         await using var outsider = await HubProbe.ConnectAsync(f, w.Outsider);
         await f.AddMemberAsync(w.ServerId, w.Outsider, ServerRole.Member); // sin pasar por la API: nadie añadió la conexión
 
-        Assert.True(await f.Services.GetRequiredService<GroupReconciliationService>().RunOnceAsync(default) >= 1);
+        await Assert.That(await f.Services.GetRequiredService<GroupReconciliationService>().RunOnceAsync(default) >= 1).IsTrue();
         await w.Owner.Post(Messages(w), new { content = "ya estas dentro" });
         await outsider.WaitForAsync(ChatEvents.MessageCreated, Text("ya estas dentro"));
 
         // Una segunda pasada ya no tiene nada que corregir.
-        Assert.Equal(0, await f.Services.GetRequiredService<GroupReconciliationService>().RunOnceAsync(default));
+        await Assert.That(await f.Services.GetRequiredService<GroupReconciliationService>().RunOnceAsync(default)).IsEqualTo(0);
     }
 
     // ---- 6. Límites de Typing ----
 
-    [Fact]
+    [Test]
     public async Task Typing_tiene_un_tope_por_usuario_aunque_cambie_de_canal()
     {
         await using var f = await FactoryAsync(x => x.Settings["Presence:TypingUserLimitPerMinute"] = "3");
@@ -192,10 +193,10 @@ public class HubResilienceTests
             await typist.Connection.InvokeAsync("Typing", w.ServerId, channel); // cada canal tiene su propia cuenta atrás de 3 s
 
         await Task.Delay(800);
-        Assert.Equal(3, other.Count(ChatEvents.Typing));
+        await Assert.That(other.Count(ChatEvents.Typing)).IsEqualTo(3);
     }
 
-    [Fact]
+    [Test]
     public async Task Typing_con_canales_inventados_falla_sin_reservar_hueco_y_cuenta_para_el_tope()
     {
         await using var f = await FactoryAsync(x => x.Settings["Presence:TypingUserLimitPerMinute"] = "5");
@@ -204,16 +205,17 @@ public class HubResilienceTests
         await using var other = await HubProbe.ConnectAsync(f, w.Owner);
 
         for (var i = 0; i < 4; i++)
-            await Assert.ThrowsAsync<HubException>(() => typist.Connection.InvokeAsync("Typing", w.ServerId, Guid.NewGuid()));
+            await Assert.That(() => typist.Connection.InvokeAsync("Typing", w.ServerId, Guid.NewGuid())).ThrowsExactly<HubException>();
         await typist.Connection.InvokeAsync("Typing", w.ServerId, w.GeneralChannelId); // 5.º intento: pasa
         await other.WaitForAsync(ChatEvents.Typing);
 
         // Con el tope agotado, ni inventando canales se esquiva: ya no hay más avisos (ni siquiera errores de validación).
         var state = f.Services.GetRequiredService<RealtimeState>();
-        Assert.False(await state.TryConsumeTypingBudgetAsync(w.Member.UserId));
+        await Assert.That(await state.TryConsumeTypingBudgetAsync(w.Member.UserId)).IsFalse();
     }
 }
 
+[NotInParallel(nameof(TwoInstanceTests))]
 public class TwoInstanceTests
 {
     private static string Messages(World w) => $"{w.Base}/channels/{w.GeneralChannelId}/messages";
@@ -233,7 +235,7 @@ public class TwoInstanceTests
         return (a, b);
     }
 
-    [Fact]
+    [Test]
     public async Task Difusion_y_expulsion_funcionan_entre_instancias()
     {
         var (a, b) = await StartAsync();
@@ -249,15 +251,15 @@ public class TwoInstanceTests
         await memberOnB.WaitForAsync(ChatEvents.MessageCreated, Text("de A"));
         var viaB = b.CreateClient();
         viaB.DefaultRequestHeaders.Authorization = new("Bearer", w.Admin.AccessToken);
-        Assert.Equal(HttpStatusCode.Created, (await viaB.PostAsJsonAsync(Messages(w), new { content = "de B" })).StatusCode);
+        await Assert.That((await viaB.PostAsJsonAsync(Messages(w), new { content = "de B" })).StatusCode).IsEqualTo(HttpStatusCode.Created);
         await ownerOnA.WaitForAsync(ChatEvents.MessageCreated, Text("de B"));
 
         // Presencia entre instancias: la conexión de B se ve como online desde A.
         var members = await (await w.Owner.Get($"{w.Base}/members")).ReadAsync<List<MemberResponse>>();
-        Assert.True(members.Single(m => m.UserId == w.Member.UserId).Online);
+        await Assert.That(members.Single(m => m.UserId == w.Member.UserId).Online).IsTrue();
 
         // Expulsión pedida a A, con la conexión del expulsado en B.
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Owner.Delete($"{w.Base}/members/{w.Member.UserId}")).StatusCode);
+        await Assert.That((await w.Owner.Delete($"{w.Base}/members/{w.Member.UserId}")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await memberOnB.WaitForAsync(ChatEvents.MemberLeft);
         await adminOnB.WaitForAsync(ChatEvents.MemberLeft);
         await w.Owner.Post(Messages(w), new { content = "despues de expulsar" });
@@ -265,7 +267,7 @@ public class TwoInstanceTests
         await memberOnB.AssertNoneAsync(ChatEvents.MessageCreated, Text("despues de expulsar"));
     }
 
-    [Fact]
+    [Test]
     public async Task Unirse_en_una_instancia_añade_la_conexion_abierta_en_otra()
     {
         var (a, b) = await StartAsync();
@@ -275,7 +277,7 @@ public class TwoInstanceTests
         await using var outsiderOnB = await HubProbe.ConnectAsync(b, w.Outsider);
         var invite = await w.CreateInviteAsync();
 
-        Assert.Equal(HttpStatusCode.OK, (await w.Outsider.Post($"/api/invites/{invite.Code}/accept")).StatusCode);
+        await Assert.That((await w.Outsider.Post($"/api/invites/{invite.Code}/accept")).StatusCode).IsEqualTo(HttpStatusCode.OK);
         await w.Owner.Post(Messages(w), new { content = "bienvenido" });
         await outsiderOnB.WaitForAsync(ChatEvents.MessageCreated, Text("bienvenido"));
     }

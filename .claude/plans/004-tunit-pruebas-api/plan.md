@@ -54,7 +54,7 @@ Las rutas de pruebas son relativas a `api/tests/Nexora.Api.Tests/` salvo que se 
   - `.github/workflows/ci.yml:36-38` ejecuta `dotnet build api/Nexora.slnx` y `dotnet test api/Nexora.slnx --no-build` en `ubuntu-latest` con `setup-dotnet` `10.0.x`, sin `global-json-file`.
   - `api/Dockerfile` usa como contexto `api/` y no copia las pruebas (`api/.dockerignore:3`), así que el `global.json` de la raíz no le afecta.
 - **TestResults** está en `.gitignore:29`.
-- **Commit de referencia.** A petición del usuario («actualicemos toda la linea base y paquetes a lo mas actual»), la línea base se repitió con los paquetes y las imágenes de .NET actualizados. Ese cambio lo confirma el usuario en el commit `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables` (hash pendiente; aquí se escribe `<ref>`), que sustituye a `ddce952` como referencia de la línea base y de «producción intacta». Contenido (verificado con `git diff` antes del commit):
+- **Commit de referencia.** A petición del usuario («actualicemos toda la linea base y paquetes a lo mas actual»), la línea base se repitió con los paquetes y las imágenes de .NET actualizados. Ese cambio lo confirma el usuario en el commit `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables` (`a108fc7`; aquí se escribe `<ref>`), que sustituye a `ddce952` como referencia de la línea base y de «producción intacta». Contenido (verificado con `git diff` antes del commit):
   - `api/src/Nexora.Api/Nexora.Api.csproj:12-22`: `AWSSDK.S3` 4.1.4.3, `Microsoft.AspNetCore.*` y `Microsoft.EntityFrameworkCore.Design` 10.0.16 y `Microsoft.Bcl.Cryptography` 10.0.16 (nuevo);
   - `Nexora.Api.Tests.csproj:12-19`: los valores de arriba;
   - `dotnet-tools.json`: `dotnet-ef` 10.0.16;
@@ -88,7 +88,7 @@ Fuentes: los `.nuspec` y el contenido de los paquetes en nuget.org, y un proyect
   - `[NotInParallel("<clave>")]` en la clase hace que sus casos no se solapen.
   - `[assembly: ParallelLimiter<T>]`, con `T : IParallelLimit` y `Limit = Environment.ProcessorCount`, compila y convive con el anterior.
   - `[Arguments]` con enums y `HttpStatusCode`, y `[MethodDataSource]` con `IEnumerable<Func<(string, Who, HttpStatusCode)>>`, se expanden en un caso por fila.
-  - Todas las aserciones de RF-06 compilan y pasan, incluidas `HasSingleItem()` (devuelve el elemento), `IsBetween`, `IsTypeOf<T>`, `ThrowsExactly<T>`, `Throws<T>` (devuelve `T?`) e `IsEquivalentTo(..., CollectionOrdering.Matching)`.
+  - Todas las aserciones de RF-06 compilan y pasan, incluidas `HasSingleItem()` (devuelve el elemento), `IsBetween`, `IsOfType(typeof(T))`, `ThrowsExactly<T>`, `Throws<T>` (devuelve `T?`) e `IsEquivalentTo(..., CollectionOrdering.Matching)`.
   - Una aserción sin `await` da error (`TUnitAssertions0002` y `CS4014`), y `Assert.That(<constante>)` también (`TUnitAssertions0005`).
   - `Assert.That(bytes).IsEqualTo(otrosBytes)` con dos `byte[]` iguales **falla**, porque compara por referencia. `IsEquivalentTo(..., CollectionOrdering.Matching)` pasa con el mismo contenido y falla si cambia el orden. `DoesNotContain(sub).IgnoringCase()` y `Contains(sub).IgnoringCase()` existen y se comportan como `StringComparison.OrdinalIgnoreCase`.
 - **Vida de las fixtures `PerClass` (medido).** El `supervisor` midió con TUnit 1.90.6 (medición anterior a la elección de la 1.91.0) que, con `ClassDataSource PerClass` y `[NotInParallel(nameof(<Clase>))]`, TUnit intercala las clases (primero el caso 1 de cada una, luego el 2…), inicializa pronto las fixtures de todas y libera casi todas al final. Con `ParallelLimiter`=1 llegó a tener 5 de 6 fixtures vivas a la vez. Lo reproduje en un segundo proyecto desechable: 6 clases × 3 casos con una fixture que cuenta las instancias vivas.
@@ -152,11 +152,12 @@ Los cuatro paquetes que se quedan conservan exactamente la versión del commit d
       public int Limit { get; } = Environment.ProcessorCount;
   }
 
-  /// <summary>Tandas de clases con ApiFactory propia: como mucho 4 fábricas de clase vivas a la vez.</summary>
+  /// <summary>Tandas de clases con ApiFactory propia: como mucho 6 fábricas de clase vivas a la vez.</summary>
   public static class Tandas
   {
       public const string T1 = "tanda-1";
-      // … T2 a T5
+      public const string T2 = "tanda-2";
+      public const string T3 = "tanda-3";
   }
   ```
 
@@ -190,22 +191,23 @@ En las clases sin fixture, solo se añade `[NotInParallel(nameof(<Clase>))]`, si
 - Con `[NotInParallel(nameof(<Clase>))]` en cada clase, sus casos van en serie, que es lo que exigen el estado compartido de la fábrica y `LiveKitRealTests`. Las clases distintas corren en paralelo, como las colecciones de xUnit.
 - El límite global de `ProcessorCount` reproduce el `maxParallelThreads` por defecto de xUnit. El de TUnit (2 × núcleos) duplicaría las fábricas y conexiones activas, y las esperas con tiempo límite (`HubProbe.WaitForAsync`, 10 s; `AssertNoneAsync`, 800 ms; `EventuallyAsync`, 8 s) serían más sensibles a la carga.
 - **Tandas para acotar las fábricas vivas.** xUnit termina una colección antes de empezar otra en el mismo hilo, así que hay como mucho unas N fábricas de clase vivas (N = núcleos). TUnit, en cambio, intercala las clases y mantiene vivas casi todas las fixtures durante casi toda la suite (ver «Vida de las fixtures `PerClass`»). Con 18 fixtures serían 18 hosts con sus servicios en segundo plano (presencia, reconciliaciones, outbox y limpieza) y hasta 144 conexiones. Bajar el límite no lo evita. Por eso las 18 clases con fixture llevan `[ParallelGroup(Tandas.Tn)]`:
-  - tandas de 4 clases como máximo (5 tandas: 4 + 4 + 4 + 4 + 2), así que hay como mucho 4 fábricas de clase vivas, más las que creen los casos en marcha. Cada caso crea como mucho una fábrica propia (`await using`) y los casos de una clase van en serie, así que cada clase suma como mucho una. Con la composición de T-03 (tasks.md), las clases con fixture que crean fábricas propias son:
-    - **T1:** `ValidationContractTests` (`ValidationContractTests.cs:855`, reloj fijo) y `MessageTests` (`MessageTests.cs:196,227,272`): pico 4 + 2 = 6;
-    - **T2:** `AccountTests` (`AccountTests.cs:467`), `HubTests` (`HubTests.cs:237`) y `VoiceTokenTests` (`VoiceTokenTests.cs:79-196`, siete casos): pico 4 + 3 = **7**, el máximo de la suite;
-    - **T3:** `AuthTests` (`AuthTests.cs:231,247,263,286`): pico 5;
-    - **T4:** ninguna (4); **T5:** ninguna (2).
+  - tandas de 6 clases como máximo (3 tandas: 6 + 6 + 6), así que hay como mucho 6 fábricas de clase vivas, más las que creen los casos en marcha. Cada caso crea como mucho una fábrica propia (`await using`) y los casos de una clase van en serie, así que cada clase suma como mucho una. Con la composición de T-03 (tasks.md), las clases con fixture que crean fábricas propias son:
+    - Historia (2026-12-11): se partió de tandas de 4 (5 tandas, pico de 7 en T2); con ellas la media fue 1,76 veces, el usuario eligió la contingencia 1 y aceptó las tandas de 6 con 1,55 veces. Fábricas propias medidas: 8 en T1, 9 en T2 y 6 en T3.
+    - **T1:** `ValidationContractTests` (`ValidationContractTests.cs:855`, reloj fijo) `MessageTests` (`MessageTests.cs:196,227,272`) y `AccountTests` (`AccountTests.cs:467`): pico 6 + 3 = **9**;
+    - **T2:** `HubTests` (`HubTests.cs:237`), `VoiceTokenTests` (`VoiceTokenTests.cs:79-196`, siete casos) y `AuthTests` (`AuthTests.cs:231,247,263,286`): pico 6 + 3 = **9**, el máximo de la suite;
+    - **T3:** ninguna: pico 6.
 
-    Las de `ModerationTests.cs:447,472,495` pertenecen a `ModerationLiveKitFailureTests` (`:442`), sin fixture, y no cuentan para las tandas. Al componer las tandas no hace falta separar esas clases: el límite que se mide es el de las fixtures (≤ 4), y el total se anota aparte;
-  - composición: las 18 clases se ordenan por la duración de la línea base (T-03), de mayor a menor, y se agrupan de 4 en 4 consecutivas. Cada tanda dura lo que su clase más lenta, y agrupar las lentas minimiza la suma;
+    Las de `ModerationTests.cs:447,472,495` pertenecen a `ModerationLiveKitFailureTests` (`:442`), sin fixture, y no cuentan para las tandas. Al componer las tandas no hace falta separar esas clases: el límite que se mide es el de las fixtures (≤ 6), y el total se anota aparte;
+  - composición: las 18 clases se ordenan por la duración de la línea base (T-03), de mayor a menor, y se agrupan de 6 en 6 consecutivas. Cada tanda dura lo que su clase más lenta, y agrupar las lentas minimiza la suma;
   - las 14 clases sin fixture no llevan tanda: se ejecutan en su fase propia con el límite de `ProcessorCount`, y cada caso libera su fábrica con `await using`.
 - **Coste:** cada tanda es una barrera, así que la suite puede tardar más que con xUnit. Lo mide RNF-06.
 - **Decisión en T-07 y T-13, no después:**
   - En T-07, el piloto ya usa tandas. Con un contador temporal en `ApiFactory`, que se retira antes de cerrar el lote, se comprueba que las fixtures de una tanda se crean al empezarla y se liberan al terminarla. Por ejemplo, el contador puede distinguir por la pila de llamadas del constructor las fábricas que crea `ClassDataSource` de las que crean los casos. Si TUnit no se comporta como en el proyecto desechable, se para y se consulta al usuario con las alternativas de la «Contingencia».
-  - En T-13 se miden con el mismo contador las fábricas de clase vivas (≤ 4), el total de `ApiFactory` vivas durante las tandas (máximo posible: 7 en T2, 4 + 3; ver arriba; si es mayor, se explica qué casos lo causan) y la duración. Si la duración media supera 1,5 veces la de la línea base, se aplica la «Contingencia», con decisión del usuario.
+  - En T-13 se miden con el mismo contador las fábricas de clase vivas (≤ 6), el total de `ApiFactory` vivas durante las tandas (máximo posible: 9 en T1 y T2, 6 + 3; ver arriba; si es mayor, se explica qué casos lo causan) y la duración. Si la duración media supera 1,5 veces la de la línea base, se aplica la «Contingencia», con decisión del usuario.
   - **Aviso para T-13 (no cambia los umbrales):** el `supervisor` estima que las tandas pueden hacer que la suite supere 1,5 veces la duración de xUnit y, por tanto, activar la «Contingencia». Es una estimación, no una medición: se decide con la duración real medida en T-13.
 - **Contingencia,** en orden de preferencia:
   0. El usuario aprobó las tandas de 4 (2026-12-11); la contingencia solo se usa si T-07 o T-13 la hacen necesaria, y sigue exigiendo su decisión.
+  - **Resuelto (2026-12-11):** tras medir 1,76 veces con tandas de 4, el usuario eligió la opción 1 (tandas de 6) y, con 1,55 veces (97,7 s frente a 63 s), la aceptó como diferencia asumida. No se aplica la opción 2.
   1. Tandas más grandes (6 clases: 3 tandas). Menos barreras y como mucho 6 fábricas.
   2. Sin tandas: se acepta el intercalado de TUnit, con hasta 18 fábricas de clase vivas, como diferencia asumida frente a xUnit. Solo vale si las tres ejecuciones de RNF-03 pasan y, en la de más carga, el pico de conexiones de PostgreSQL (`SELECT count(*) FROM pg_stat_activity`, consultado durante la ejecución) queda por debajo de 300 de 400.
   3. Si ni así es estable, se consulta al usuario antes de tocar `SharedPostgres` o el soporte.
@@ -324,7 +326,7 @@ Sin cambios: `api/src/**`, `api/Dockerfile`, `api/.dockerignore`, `api/Nexora.sl
 | Se pierde un caso al convertir (una fila de `[InlineData]`, el `[MemberData]` o un método) | Línea base antes de tocar nada, comparación de listas y totales por método (RF-07) y comprobación cruzada estática |
 | Una aserción se debilita y la prueba pasa de forma indebida (colecciones sin orden, aserción sin `await`, `Throws` en lugar de `ThrowsExactly`) | Tabla de RF-06; `TUnitAssertions0002` es error con `TreatWarningsAsErrors`; `grep` de `IsEquivalentTo(` sin `Matching`; recuento de aserciones por archivo; revisión del `supervisor` (RNF-04) |
 | Pruebas intermitentes por el paralelismo de TUnit | `[NotInParallel(nameof(<Clase>))]` en todas las clases, `ParallelLimiter` a `ProcessorCount` y tres ejecuciones seguidas (RNF-03); sin `[Retry]` |
-| TUnit intercala las clases y mantiene vivas casi todas las fixtures `PerClass` durante casi toda la suite (medido); bajar el límite no lo arregla | `[ParallelGroup]` en tandas de 4 clases con fixture (comprobado en el proyecto desechable: máximo de fixtures vivas = tamaño de la tanda); medición en T-07 y T-13; «Contingencia» con decisión del usuario si la duración supera 1,5 × |
+| TUnit intercala las clases y mantiene vivas casi todas las fixtures `PerClass` durante casi toda la suite (medido); bajar el límite no lo arregla | `[ParallelGroup]` en tandas de 6 clases con fixture (comprobado en el proyecto desechable: máximo de fixtures vivas = tamaño de la tanda); medición en T-07 y T-13; «Contingencia» con decisión del usuario si la duración supera 1,5 × Decisión 2026-12-11: finalmente tandas de 6 (1,55 veces aceptado por el usuario) |
 | Las tandas son barreras y alargan la suite | Composición por duración de la línea base; RNF-06; tandas de 6 o sin tandas como contingencia |
 | El orden de los casos dentro de una clase cambia: xUnit lo baraja de forma pseudoaleatoria y TUnit usa otro orden | Ningún caso debería depender del orden. Las tres ejecuciones de RNF-03 lo cubren; si un fallo depende del orden, se trata como intermitente según RNF-03 |
 | No se puede convivir con xUnit: la migración es un único cambio grande | Lotes internos con `<Compile Remove>` y piloto que valida el diseño con cuatro clases antes del resto; la revisión del incremento se apoya en la comparación de casos y no solo en leer el diff |
@@ -354,7 +356,7 @@ Además:
   - El número de `[NotInParallel(nameof(` es igual al número de clases con `[Test]`.
   - `casos-tunit.txt` es igual a `casos-xunit.txt` tras normalizar (RF-07).
   - Tres ejecuciones en verde.
-  - Cada clase con fixture lleva una `[ParallelGroup(Tandas.Tn)]`, ninguna tanda tiene más de 4 clases, ninguna clase sin fixture lleva tanda y el contador temporal ya no está en el código.
+  - Cada clase con fixture lleva una `[ParallelGroup(Tandas.Tn)]`, ninguna tanda tiene más de 6 clases, ninguna clase sin fixture lleva tanda y el contador temporal ya no está en el código.
   - `git diff --stat <ref>` sin `api/src` (`<ref>`: el commit de referencia).
 - Incremento 3: `node .githooks/scan-leaks.mjs --all` limpio y `git diff --stat <ref>` dentro de RNF-01. El usuario confirma la CI tras el push.
 - Para trabajar con una clase concreta: `dotnet test api/Nexora.slnx --treenode-filter "/*/*/PermissionTests/*"`. La suite completa es obligatoria al cerrar cada lote y cada incremento.
@@ -363,7 +365,7 @@ Además:
 
 | Incremento | Contenido | Tareas | Revisión |
 |---|---|---|---|
-| — | Precondición: incremento 1 del plan 003 aprobado y con commit (cumplida: `eed0350`). Referencia del plan 004: el commit `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables` (lo hace el usuario; sustituye a `ddce952`) | — | — |
+| — | Precondición: incremento 1 del plan 003 aprobado y con commit (cumplida: `eed0350`). Referencia del plan 004: el commit `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables` (`a108fc7`, hecho por el usuario; sustituye a `ddce952`) | — | — |
 | 1 | Línea base de xUnit (sin cambios en `api/`) | T-01 a T-04 | `supervisor` |
 | 2 | Migración completa a TUnit, por lotes internos | T-05 a T-14 | `supervisor` |
 | 3 | Documentación, regla de cobertura en AGENTS.md y comentario de CI | T-15 a T-19 | `supervisor` |

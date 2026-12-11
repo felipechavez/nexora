@@ -86,8 +86,9 @@ public sealed class HubProbe : IAsyncDisposable
     public async Task AssertNoneAsync(string name, Func<JsonElement, bool>? where = null, int waitMs = 800)
     {
         await Task.Delay(waitMs);
-        lock (_received)
-            Assert.DoesNotContain(_received, e => e.Name == name && (where is null || where(e.Payload)));
+        List<(string Name, JsonElement Payload)> copy;
+        lock (_received) copy = [.. _received];
+        await Assert.That(copy).DoesNotContain(e => e.Name == name && (where is null || where(e.Payload)));
     }
 
     public int Count(string name, Func<JsonElement, bool>? where = null)

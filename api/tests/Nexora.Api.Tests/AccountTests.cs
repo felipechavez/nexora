@@ -14,7 +14,10 @@ using Nexora.Api.Tests.Support;
 namespace Nexora.Api.Tests;
 
 /// <summary>Perfil, correo, contraseña, sesiones y borrado de cuenta (incremento 1 de «perfil y cuenta»).</summary>
-public class AccountTests(ApiFactory factory) : IClassFixture<ApiFactory>
+[ClassDataSource<ApiFactory>(Shared = SharedType.PerClass)]
+[NotInParallel(nameof(AccountTests))]
+[ParallelGroup(Tandas.T1)]
+public class AccountTests(ApiFactory factory)
 {
     private const string WrongPass = "not-the-right-one";
     private const string NewPass = "otra-clave-de-prueba-77";
@@ -55,34 +58,34 @@ public class AccountTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
     // ---- RF-01: avatarId y campos que no se exponen ----
 
-    [Fact]
+    [Test]
     public async Task Me_y_members_traen_avatarId_y_no_exponen_campos_internos()
     {
         var w = await World.CreateAsync(factory);
         var me = await w.Member.Get("/api/me");
         var meJson = await me.Content.ReadAsStringAsync();
-        Assert.Equal(JsonValueKind.Null, JsonDocument.Parse(meJson).RootElement.GetProperty("avatarId").ValueKind);
+        await Assert.That(JsonDocument.Parse(meJson).RootElement.GetProperty("avatarId").ValueKind).IsEqualTo(JsonValueKind.Null);
 
         var avatarId = Guid.NewGuid();
         await InDbAsync(db => db.Users.Where(u => u.Id == w.Member.UserId)
             .ExecuteUpdateAsync(s => s.SetProperty(u => u.AvatarId, (Guid?)avatarId).SetProperty(u => u.AvatarContentType, "image/png")));
 
         var meNow = await (await w.Member.Get("/api/me")).Content.ReadAsStringAsync();
-        Assert.Equal(avatarId, JsonDocument.Parse(meNow).RootElement.GetProperty("avatarId").GetGuid());
+        await Assert.That(JsonDocument.Parse(meNow).RootElement.GetProperty("avatarId").GetGuid()).IsEqualTo(avatarId);
         var membersJson = await (await w.Owner.Get($"{w.Base}/members")).Content.ReadAsStringAsync();
         var members = await (await w.Owner.Get($"{w.Base}/members")).ReadAsync<List<MemberResponse>>();
-        Assert.Equal(avatarId, members.Single(m => m.UserId == w.Member.UserId).AvatarId);
+        await Assert.That(members.Single(m => m.UserId == w.Member.UserId).AvatarId).IsEqualTo(avatarId);
 
         foreach (var json in new[] { meNow, membersJson })
         {
             var lower = json.ToLowerInvariant();
-            Assert.DoesNotContain("avatarcontenttype", lower);
-            Assert.DoesNotContain("deletedat", lower);
-            Assert.DoesNotContain("securitystamp", lower);
+            await Assert.That(lower).DoesNotContain("avatarcontenttype");
+            await Assert.That(lower).DoesNotContain("deletedat");
+            await Assert.That(lower).DoesNotContain("securitystamp");
         }
     }
 
-    [Fact]
+    [Test]
     public async Task MemberJoined_trae_avatarId()
     {
         var w = await World.CreateAsync(factory);
@@ -92,15 +95,15 @@ public class AccountTests(ApiFactory factory) : IClassFixture<ApiFactory>
         var http = factory.CreateAnonymous();
         var response = await http.PostAsJsonAsync("/api/auth/register",
             new { email = NewEmail(), displayName = "Recién llegada", password = ApiFactory.TestPass, inviteCode = invite.Code });
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Created);
 
         var joined = await owner.WaitForAsync(ChatEvents.MemberJoined, p => p.GetProperty("member").GetProperty("displayName").GetString() == "Recién llegada");
-        Assert.True(joined.GetProperty("member").TryGetProperty("avatarId", out _));
+        await Assert.That(joined.GetProperty("member").TryGetProperty("avatarId", out _)).IsTrue();
     }
 
     // ---- RF-02 / RF-03: nombre visible y UserUpdated ----
 
-    [Fact]
+    [Test]
     public async Task Renombrar_actualiza_me_y_members_y_el_evento_llega_a_companeros_y_no_a_extranos()
     {
         var w = await World.CreateAsync(factory);
@@ -108,106 +111,101 @@ public class AccountTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await using var stranger = await HubProbe.ConnectAsync(factory, w.Outsider);
 
         var response = await w.Member.Patch("/api/me", new { displayName = "  Nombre nuevo  " });
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("Nombre nuevo", (await response.ReadAsync<AuthUser>()).DisplayName);
-        Assert.Equal("Nombre nuevo", (await (await w.Member.Get("/api/me")).ReadAsync<AuthUser>()).DisplayName);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await response.ReadAsync<AuthUser>()).DisplayName).IsEqualTo("Nombre nuevo");
+        await Assert.That((await (await w.Member.Get("/api/me")).ReadAsync<AuthUser>()).DisplayName).IsEqualTo("Nombre nuevo");
         var members = await (await w.Owner.Get($"{w.Base}/members")).ReadAsync<List<MemberResponse>>();
-        Assert.Equal("Nombre nuevo", members.Single(m => m.UserId == w.Member.UserId).DisplayName);
+        await Assert.That(members.Single(m => m.UserId == w.Member.UserId).DisplayName).IsEqualTo("Nombre nuevo");
 
         var evt = await mate.WaitForAsync(ChatEvents.UserUpdated, ForUser(w.Member.UserId));
-        Assert.Equal("Nombre nuevo", evt.GetProperty("displayName").GetString());
-        Assert.Equal(JsonValueKind.Null, evt.GetProperty("avatarId").ValueKind);
-        Assert.DoesNotContain("email", evt.GetRawText().ToLowerInvariant());
+        await Assert.That(evt.GetProperty("displayName").GetString()).IsEqualTo("Nombre nuevo");
+        await Assert.That(evt.GetProperty("avatarId").ValueKind).IsEqualTo(JsonValueKind.Null);
+        await Assert.That(evt.GetRawText().ToLowerInvariant()).DoesNotContain("email");
         await stranger.AssertNoneAsync(ChatEvents.UserUpdated, ForUser(w.Member.UserId));
     }
 
-    [Fact]
+    [Test]
     public async Task Renombrar_valida_el_nombre_y_exige_autenticacion()
     {
         var session = await factory.CreateUserAsync("Original");
-        Assert.Equal(HttpStatusCode.BadRequest, (await session.Patch("/api/me", new { displayName = new string('x', 33) })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await session.Patch("/api/me", new { displayName = "   " })).StatusCode);
-        Assert.Equal("Original", (await (await session.Get("/api/me")).ReadAsync<AuthUser>()).DisplayName);
+        await Assert.That((await session.Patch("/api/me", new { displayName = new string('x', 33) })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await session.Patch("/api/me", new { displayName = "   " })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await (await session.Get("/api/me")).ReadAsync<AuthUser>()).DisplayName).IsEqualTo("Original");
 
         var anonymous = factory.CreateAnonymous();
         var request = new HttpRequestMessage(HttpMethod.Patch, "/api/me") { Content = JsonContent.Create(new { displayName = "x" }) };
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.SendAsync(request)).StatusCode);
+        await Assert.That((await anonymous.SendAsync(request)).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Fact]
+    [Test]
     public async Task Un_usuario_sin_servidores_recibe_UserUpdated_en_sus_propias_conexiones()
     {
         var session = await factory.CreateUserAsync("Solitario");
         await using var probe = await HubProbe.ConnectAsync(factory, session);
 
-        Assert.Equal(HttpStatusCode.OK, (await session.Patch("/api/me", new { displayName = "Solitario 2" })).StatusCode);
+        await Assert.That((await session.Patch("/api/me", new { displayName = "Solitario 2" })).StatusCode).IsEqualTo(HttpStatusCode.OK);
         var evt = await probe.WaitForAsync(ChatEvents.UserUpdated, ForUser(session.UserId));
-        Assert.Equal("Solitario 2", evt.GetProperty("displayName").GetString());
+        await Assert.That(evt.GetProperty("displayName").GetString()).IsEqualTo("Solitario 2");
     }
 
     // ---- RF-04: correo ----
 
-    [Fact]
+    [Test]
     public async Task Cambiar_el_correo_permite_entrar_con_el_nuevo_y_no_con_el_antiguo()
     {
         var session = await factory.CreateUserAsync();
         var email = NewEmail();
         var response = await session.Put("/api/me/email", new { email, currentPassword = ApiFactory.TestPass });
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(email, (await response.ReadAsync<AuthUser>()).Email);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await response.ReadAsync<AuthUser>()).Email).IsEqualTo(email);
 
-        Assert.Equal(HttpStatusCode.OK, await LoginStatusAsync(email, ApiFactory.TestPass));
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginStatusAsync(session.Email, ApiFactory.TestPass));
+        await Assert.That(await LoginStatusAsync(email, ApiFactory.TestPass)).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(await LoginStatusAsync(session.Email, ApiFactory.TestPass)).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Fact]
+    [Test]
     public async Task Correo_duplicado_da_409_generico_y_no_cambia_el_correo()
     {
         var a = await factory.CreateUserAsync();
         var b = await factory.CreateUserAsync();
 
         var response = await a.Put("/api/me/email", new { email = b.Email, currentPassword = ApiFactory.TestPass });
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.DoesNotContain(b.Email, await response.Content.ReadAsStringAsync());
-        Assert.Equal(a.Email, (await (await a.Get("/api/me")).ReadAsync<AuthUser>()).Email);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(await response.Content.ReadAsStringAsync()).DoesNotContain(b.Email);
+        await Assert.That((await (await a.Get("/api/me")).ReadAsync<AuthUser>()).Email).IsEqualTo(a.Email);
     }
 
-    [Fact]
+    [Test]
     public async Task Correo_invalido_no_suma_fallos_y_un_acierto_pone_el_contador_a_cero()
     {
         var session = await factory.CreateUserAsync();
         for (var i = 0; i < 2; i++)
-            Assert.Equal(HttpStatusCode.BadRequest,
-                (await session.Put("/api/me/email", new { email = NewEmail(), currentPassword = WrongPass })).StatusCode);
-        Assert.Equal(2, await FailedCountAsync(session.UserId));
+            await Assert.That((await session.Put("/api/me/email", new { email = NewEmail(), currentPassword = WrongPass })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(await FailedCountAsync(session.UserId)).IsEqualTo(2);
 
         // Correo inválido con la contraseña correcta: 400 y el contador no se toca.
-        Assert.Equal(HttpStatusCode.BadRequest,
-            (await session.Put("/api/me/email", new { email = "no-es-correo", currentPassword = ApiFactory.TestPass })).StatusCode);
-        Assert.Equal(2, await FailedCountAsync(session.UserId));
+        await Assert.That((await session.Put("/api/me/email", new { email = "no-es-correo", currentPassword = ApiFactory.TestPass })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(await FailedCountAsync(session.UserId)).IsEqualTo(2);
 
-        Assert.Equal(HttpStatusCode.OK,
-            (await session.Put("/api/me/email", new { email = NewEmail(), currentPassword = ApiFactory.TestPass })).StatusCode);
-        Assert.Equal(0, await FailedCountAsync(session.UserId));
+        await Assert.That((await session.Put("/api/me/email", new { email = NewEmail(), currentPassword = ApiFactory.TestPass })).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(await FailedCountAsync(session.UserId)).IsEqualTo(0);
     }
 
-    [Fact]
+    [Test]
     public async Task Cinco_contrasenas_actuales_erroneas_bloquean_la_cuenta_en_el_correo()
     {
         var session = await factory.CreateUserAsync();
         for (var i = 0; i < 5; i++)
-            Assert.Equal(HttpStatusCode.BadRequest,
-                (await session.Put("/api/me/email", new { email = NewEmail(), currentPassword = WrongPass })).StatusCode);
+            await Assert.That((await session.Put("/api/me/email", new { email = NewEmail(), currentPassword = WrongPass })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
 
         // Bloqueada: aun con la correcta, el mismo 400; y el login también falla.
-        Assert.Equal(HttpStatusCode.BadRequest,
-            (await session.Put("/api/me/email", new { email = NewEmail(), currentPassword = ApiFactory.TestPass })).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginStatusAsync(session.Email, ApiFactory.TestPass));
+        await Assert.That((await session.Put("/api/me/email", new { email = NewEmail(), currentPassword = ApiFactory.TestPass })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(await LoginStatusAsync(session.Email, ApiFactory.TestPass)).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
     // ---- RF-05: contraseña ----
 
-    [Fact]
+    [Test]
     public async Task Cambiar_la_contrasena_invalida_la_antigua_y_las_demas_sesiones_pero_no_la_actual()
     {
         var current = await factory.CreateUserAsync();
@@ -218,26 +216,26 @@ public class AccountTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
         var response = await PostWithCookie(current, "/api/auth/password",
             new { currentPassword = ApiFactory.TestPass, newPassword = NewPass }, current.RefreshCookie);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Null(Session.SetCookieOf(response)); // conserva su cookie
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(Session.SetCookieOf(response)).IsNull(); // conserva su cookie
         var body = await response.ReadAsync<AuthBody>();
 
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginStatusAsync(current.Email, ApiFactory.TestPass));
-        Assert.Equal(HttpStatusCode.OK, await LoginStatusAsync(current.Email, NewPass));
+        await Assert.That(await LoginStatusAsync(current.Email, ApiFactory.TestPass)).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await LoginStatusAsync(current.Email, NewPass)).IsEqualTo(HttpStatusCode.OK);
 
         // La otra sesión cae: refresh, JWT y hub.
-        Assert.Equal(HttpStatusCode.Unauthorized, await RefreshStatusAsync(other.RefreshCookie));
-        Assert.Equal(HttpStatusCode.Unauthorized, (await other.Get("/api/me")).StatusCode);
+        await Assert.That(await RefreshStatusAsync(other.RefreshCookie)).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That((await other.Get("/api/me")).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         // La actual: su JWT anterior da 401, el nuevo vale y su cookie sigue sirviendo.
-        Assert.Equal(HttpStatusCode.Unauthorized, (await current.Get("/api/me")).StatusCode);
+        await Assert.That((await current.Get("/api/me")).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
         current.Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body.AccessToken);
-        Assert.Equal(HttpStatusCode.OK, (await current.Get("/api/me")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, await RefreshStatusAsync(current.RefreshCookie));
+        await Assert.That((await current.Get("/api/me")).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(await RefreshStatusAsync(current.RefreshCookie)).IsEqualTo(HttpStatusCode.OK);
     }
 
-    [Fact]
+    [Test]
     public async Task Cambiar_la_contrasena_sin_cookie_revoca_todas_las_familias_y_crea_una_nueva()
     {
         var current = await factory.CreateUserAsync();
@@ -245,45 +243,43 @@ public class AccountTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
         var response = await PostWithCookie(current, "/api/auth/password",
             new { currentPassword = ApiFactory.TestPass, newPassword = NewPass }, cookie: null);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         var fresh = Session.RefreshCookieOf(response);
-        Assert.False(string.IsNullOrEmpty(fresh));
+        await Assert.That(string.IsNullOrEmpty(fresh)).IsFalse();
 
-        Assert.Equal(HttpStatusCode.Unauthorized, await RefreshStatusAsync(current.RefreshCookie));
-        Assert.Equal(HttpStatusCode.Unauthorized, await RefreshStatusAsync(other.RefreshCookie));
-        Assert.Equal(HttpStatusCode.OK, await RefreshStatusAsync(fresh!));
+        await Assert.That(await RefreshStatusAsync(current.RefreshCookie)).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await RefreshStatusAsync(other.RefreshCookie)).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await RefreshStatusAsync(fresh!)).IsEqualTo(HttpStatusCode.OK);
     }
 
-    [Fact]
+    [Test]
     public async Task Contrasena_nueva_fuera_de_politica_da_400_y_no_suma_fallos()
     {
         var session = await factory.CreateUserAsync();
         for (var i = 0; i < 6; i++)
         {
             var response = await session.Post("/api/auth/password", new { currentPassword = ApiFactory.TestPass, newPassword = "corta" });
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         }
-        Assert.Equal(0, await FailedCountAsync(session.UserId));
-        Assert.Equal(HttpStatusCode.OK, await LoginStatusAsync(session.Email, ApiFactory.TestPass));
+        await Assert.That(await FailedCountAsync(session.UserId)).IsEqualTo(0);
+        await Assert.That(await LoginStatusAsync(session.Email, ApiFactory.TestPass)).IsEqualTo(HttpStatusCode.OK);
     }
 
-    [Fact]
+    [Test]
     public async Task Cinco_contrasenas_actuales_erroneas_bloquean_la_cuenta_en_la_contrasena()
     {
         var session = await factory.CreateUserAsync();
         for (var i = 0; i < 5; i++)
-            Assert.Equal(HttpStatusCode.BadRequest,
-                (await session.Post("/api/auth/password", new { currentPassword = WrongPass, newPassword = NewPass })).StatusCode);
+            await Assert.That((await session.Post("/api/auth/password", new { currentPassword = WrongPass, newPassword = NewPass })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
 
-        Assert.Equal(HttpStatusCode.BadRequest,
-            (await session.Post("/api/auth/password", new { currentPassword = ApiFactory.TestPass, newPassword = NewPass })).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginStatusAsync(session.Email, ApiFactory.TestPass));
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginStatusAsync(session.Email, NewPass));
+        await Assert.That((await session.Post("/api/auth/password", new { currentPassword = ApiFactory.TestPass, newPassword = NewPass })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(await LoginStatusAsync(session.Email, ApiFactory.TestPass)).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await LoginStatusAsync(session.Email, NewPass)).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
     // ---- RF-06: cerrar todas las sesiones ----
 
-    [Fact]
+    [Test]
     public async Task Cerrar_todas_las_sesiones_revoca_refresh_y_jwt_y_cierra_el_hub()
     {
         var first = await factory.CreateUserAsync();
@@ -293,51 +289,50 @@ public class AccountTests(ApiFactory factory) : IClassFixture<ApiFactory>
         hub.Connection.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
 
         var response = await first.Post("/api/auth/logout-all");
-        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
 
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Equal(HttpStatusCode.Unauthorized, await RefreshStatusAsync(first.RefreshCookie));
-        Assert.Equal(HttpStatusCode.Unauthorized, await RefreshStatusAsync(second.RefreshCookie));
-        Assert.Equal(HttpStatusCode.Unauthorized, (await first.Get("/api/me")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await second.Get("/api/me")).StatusCode);
+        await Assert.That(await RefreshStatusAsync(first.RefreshCookie)).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await RefreshStatusAsync(second.RefreshCookie)).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That((await first.Get("/api/me")).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That((await second.Get("/api/me")).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
         // La cuenta sigue viva: se puede volver a entrar.
-        Assert.Equal(HttpStatusCode.OK, await LoginStatusAsync(first.Email, ApiFactory.TestPass));
+        await Assert.That(await LoginStatusAsync(first.Email, ApiFactory.TestPass)).IsEqualTo(HttpStatusCode.OK);
     }
 
-    [Fact]
+    [Test]
     public async Task Los_endpoints_de_cuenta_exigen_autenticacion()
     {
         var http = factory.CreateAnonymous();
         foreach (var url in new[] { "/api/auth/password", "/api/auth/logout-all", "/api/auth/delete-account" })
-            Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsJsonAsync(url, new { })).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized,
-            (await http.PutAsJsonAsync("/api/me/email", new { email = NewEmail(), currentPassword = "x" })).StatusCode);
+            await Assert.That((await http.PostAsJsonAsync(url, new { })).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That((await http.PutAsJsonAsync("/api/me/email", new { email = NewEmail(), currentPassword = "x" })).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
     // ---- RF-07: borrado ----
 
-    [Fact]
+    [Test]
     public async Task Un_propietario_no_puede_borrar_la_cuenta_y_no_se_modifica_nada()
     {
         var w = await World.CreateAsync(factory);
         var response = await w.Owner.Post("/api/auth/delete-account", new { password = ApiFactory.TestPass, confirmation = "ELIMINAR" });
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
 
         var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        var server = Assert.Single(problem.GetProperty("servers").EnumerateArray());
-        Assert.Equal(w.ServerId, server.GetProperty("id").GetGuid());
-        Assert.Equal("Comunidad", server.GetProperty("name").GetString());
+        var server = await Assert.That(problem.GetProperty("servers").EnumerateArray()).HasSingleItem();
+        await Assert.That(server.GetProperty("id").GetGuid()).IsEqualTo(w.ServerId);
+        await Assert.That(server.GetProperty("name").GetString()).IsEqualTo("Comunidad");
 
-        Assert.Equal(HttpStatusCode.OK, (await w.Owner.Get("/api/me")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, await LoginStatusAsync(w.Owner.Email, ApiFactory.TestPass));
+        await Assert.That((await w.Owner.Get("/api/me")).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(await LoginStatusAsync(w.Owner.Email, ApiFactory.TestPass)).IsEqualTo(HttpStatusCode.OK);
     }
 
-    [Fact]
+    [Test]
     public async Task Borrar_la_cuenta_anonimiza_la_fila_y_avisa_a_los_companeros()
     {
         var w = await World.CreateAsync(factory);
         var channel = $"{w.Base}/channels/{w.GeneralChannelId}/messages";
-        Assert.Equal(HttpStatusCode.Created, (await w.Member.Post(channel, new { content = "mensaje que se conserva" })).StatusCode);
+        await Assert.That((await w.Member.Post(channel, new { content = "mensaje que se conserva" })).StatusCode).IsEqualTo(HttpStatusCode.Created);
         await using var owner = await HubProbe.ConnectAsync(factory, w.Owner);
         await using var memberHub = await HubProbe.ConnectAsync(factory, w.Member);
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -345,123 +340,119 @@ public class AccountTests(ApiFactory factory) : IClassFixture<ApiFactory>
         var invite = await w.CreateInviteAsync(new { maxUses = 3 });
 
         var wrongConfirmation = await w.Member.Post("/api/auth/delete-account", new { password = ApiFactory.TestPass, confirmation = "eliminar" });
-        Assert.Equal(HttpStatusCode.BadRequest, wrongConfirmation.StatusCode);
+        await Assert.That(wrongConfirmation.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         var response = await w.Member.Post("/api/auth/delete-account", new { password = ApiFactory.TestPass, confirmation = "ELIMINAR" });
-        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
 
         // La sesión y el acceso desaparecen.
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Equal(HttpStatusCode.Unauthorized, await LoginStatusAsync(w.Member.Email, ApiFactory.TestPass));
-        Assert.Equal(HttpStatusCode.Unauthorized, await RefreshStatusAsync(w.Member.RefreshCookie));
-        Assert.Equal(HttpStatusCode.Unauthorized, (await w.Member.Get("/api/me")).StatusCode);
+        await Assert.That(await LoginStatusAsync(w.Member.Email, ApiFactory.TestPass)).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(await RefreshStatusAsync(w.Member.RefreshCookie)).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That((await w.Member.Get("/api/me")).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
 
         // La fila queda anonimizada (los campos de identidad, no solo el correo).
         var row = await InDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == w.Member.UserId));
-        Assert.Null(row.Email);
-        Assert.Null(row.NormalizedEmail);
-        Assert.Null(row.UserName);
-        Assert.Null(row.NormalizedUserName);
-        Assert.Null(row.PasswordHash);
-        Assert.Null(row.PhoneNumber);
-        Assert.Equal("Usuario eliminado", row.DisplayName);
-        Assert.NotNull(row.DeletedAt);
-        Assert.Equal(DateTimeOffset.MaxValue, row.LockoutEnd);
-        Assert.Equal(0, await InDbAsync(db => db.RefreshTokens.CountAsync(t => t.UserId == w.Member.UserId)));
-        Assert.Equal(0, await InDbAsync(db => db.Members.CountAsync(m => m.UserId == w.Member.UserId)));
+        await Assert.That(row.Email).IsNull();
+        await Assert.That(row.NormalizedEmail).IsNull();
+        await Assert.That(row.UserName).IsNull();
+        await Assert.That(row.NormalizedUserName).IsNull();
+        await Assert.That(row.PasswordHash).IsNull();
+        await Assert.That(row.PhoneNumber).IsNull();
+        await Assert.That(row.DisplayName).IsEqualTo("Usuario eliminado");
+        await Assert.That(row.DeletedAt).IsNotNull();
+        await Assert.That(row.LockoutEnd).IsEqualTo(DateTimeOffset.MaxValue);
+        await Assert.That(await InDbAsync(db => db.RefreshTokens.CountAsync(t => t.UserId == w.Member.UserId))).IsEqualTo(0);
+        await Assert.That(await InDbAsync(db => db.Members.CountAsync(m => m.UserId == w.Member.UserId))).IsEqualTo(0);
 
         // El mensaje se conserva con el autor anonimizado.
         var page = await (await w.Owner.Get(channel)).ReadAsync<MessagePage>();
-        var kept = Assert.Single(page.Items, m => m.Content == "mensaje que se conserva");
-        Assert.Equal("Usuario eliminado", kept.Author.DisplayName);
+        var kept = await Assert.That(page.Items).HasSingleItem(m => m.Content == "mensaje que se conserva");
+        await Assert.That(kept.Author.DisplayName).IsEqualTo("Usuario eliminado");
 
         // El otro miembro recibe UserUpdated (por los servidores capturados antes de borrar) y MemberLeft.
         var updated = await owner.WaitForAsync(ChatEvents.UserUpdated, ForUser(w.Member.UserId));
-        Assert.Equal("Usuario eliminado", updated.GetProperty("displayName").GetString());
+        await Assert.That(updated.GetProperty("displayName").GetString()).IsEqualTo("Usuario eliminado");
         await owner.WaitForAsync(ChatEvents.MemberLeft, ForUser(w.Member.UserId));
 
         // El correo se puede volver a registrar (con invitación: el registro la exige).
         var again = await factory.CreateAnonymous().PostAsJsonAsync("/api/auth/register",
             new { email = w.Member.Email, displayName = "Vuelve", password = ApiFactory.TestPass, inviteCode = invite.Code });
-        Assert.Equal(HttpStatusCode.Created, again.StatusCode);
+        await Assert.That(again.StatusCode).IsEqualTo(HttpStatusCode.Created);
     }
 
-    [Fact]
+    [Test]
     public async Task Borrar_la_cuenta_con_contrasena_erronea_da_400_y_cinco_fallos_bloquean()
     {
         var session = await factory.CreateUserAsync();
         for (var i = 0; i < 5; i++)
-            Assert.Equal(HttpStatusCode.BadRequest,
-                (await session.Post("/api/auth/delete-account", new { password = WrongPass, confirmation = "ELIMINAR" })).StatusCode);
+            await Assert.That((await session.Post("/api/auth/delete-account", new { password = WrongPass, confirmation = "ELIMINAR" })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
 
-        Assert.Equal(HttpStatusCode.BadRequest,
-            (await session.Post("/api/auth/delete-account", new { password = ApiFactory.TestPass, confirmation = "ELIMINAR" })).StatusCode);
-        Assert.Null(await InDbAsync(db => db.Users.Where(u => u.Id == session.UserId).Select(u => u.DeletedAt).SingleAsync()));
+        await Assert.That((await session.Post("/api/auth/delete-account", new { password = ApiFactory.TestPass, confirmation = "ELIMINAR" })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(await InDbAsync(db => db.Users.Where(u => u.Id == session.UserId).Select(u => u.DeletedAt).SingleAsync())).IsNull();
     }
 
-    [Fact]
+    [Test]
     public async Task Una_confirmacion_distinta_de_ELIMINAR_no_suma_fallos()
     {
         var session = await factory.CreateUserAsync();
         for (var i = 0; i < 6; i++)
-            Assert.Equal(HttpStatusCode.BadRequest,
-                (await session.Post("/api/auth/delete-account", new { password = ApiFactory.TestPass, confirmation = " ELIMINAR" })).StatusCode);
-        Assert.Equal(0, await FailedCountAsync(session.UserId));
+            await Assert.That((await session.Post("/api/auth/delete-account", new { password = ApiFactory.TestPass, confirmation = " ELIMINAR" })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(await FailedCountAsync(session.UserId)).IsEqualTo(0);
     }
 
-    [Fact]
+    [Test]
     public async Task Un_refresh_token_de_una_cuenta_borrada_no_rota()
     {
         var session = await factory.CreateUserAsync();
         await InDbAsync(db => db.Users.Where(u => u.Id == session.UserId)
             .ExecuteUpdateAsync(s => s.SetProperty(u => u.DeletedAt, (DateTimeOffset?)DateTimeOffset.UtcNow)));
 
-        Assert.Equal(HttpStatusCode.Unauthorized, await RefreshStatusAsync(session.RefreshCookie));
-        Assert.Equal(HttpStatusCode.Unauthorized, (await session.Get("/api/me")).StatusCode);
+        await Assert.That(await RefreshStatusAsync(session.RefreshCookie)).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That((await session.Get("/api/me")).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
     // ---- RNF-01: tokens sin sst ----
 
-    [Fact]
+    [Test]
     public async Task Un_jwt_anterior_al_cierre_de_todas_las_sesiones_da_401()
     {
         // El caso sin «sst» y con stamp antiguo está en JwtValidationTests; aquí, el de una sesión real tras cerrar todas.
         var session = await factory.CreateUserAsync();
-        Assert.Equal(HttpStatusCode.OK, (await session.Get("/api/me")).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await session.Post("/api/auth/logout-all")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await session.Get("/api/me")).StatusCode);
+        await Assert.That((await session.Get("/api/me")).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await session.Post("/api/auth/logout-all")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That((await session.Get("/api/me")).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
     // ---- RNF-02: privacidad en logs ----
 
-    [Fact]
+    [Test]
     public async Task Los_logs_no_contienen_correos_ni_contrasenas()
     {
         var session = await factory.CreateUserAsync();
         var oldEmail = session.Email;
         var newEmail = NewEmail();
 
-        Assert.Equal(HttpStatusCode.OK, (await session.Put("/api/me/email", new { email = newEmail, currentPassword = ApiFactory.TestPass })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await session.Put("/api/me/email", new { email = NewEmail(), currentPassword = WrongPass })).StatusCode);
+        await Assert.That((await session.Put("/api/me/email", new { email = newEmail, currentPassword = ApiFactory.TestPass })).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await session.Put("/api/me/email", new { email = NewEmail(), currentPassword = WrongPass })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         var changed = await PostWithCookie(session, "/api/auth/password",
             new { currentPassword = ApiFactory.TestPass, newPassword = NewPass }, session.RefreshCookie);
-        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        await Assert.That(changed.StatusCode).IsEqualTo(HttpStatusCode.OK);
         session.Http.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", (await changed.ReadAsync<AuthBody>()).AccessToken);
-        Assert.Equal(HttpStatusCode.NoContent,
-            (await session.Post("/api/auth/delete-account", new { password = NewPass, confirmation = "ELIMINAR" })).StatusCode);
+        await Assert.That((await session.Post("/api/auth/delete-account", new { password = NewPass, confirmation = "ELIMINAR" })).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
 
         var logs = string.Join('\n', factory.Logs).ToLowerInvariant();
-        Assert.DoesNotContain(oldEmail.ToLowerInvariant(), logs);
-        Assert.DoesNotContain(newEmail.ToLowerInvariant(), logs);
-        Assert.DoesNotContain(ApiFactory.TestPass, logs);
-        Assert.DoesNotContain(NewPass, logs);
-        Assert.DoesNotContain(WrongPass, logs);
-        Assert.Contains(session.UserId.ToString(), logs); // se identifica por ID
+        await Assert.That(logs).DoesNotContain(oldEmail.ToLowerInvariant());
+        await Assert.That(logs).DoesNotContain(newEmail.ToLowerInvariant());
+        await Assert.That(logs).DoesNotContain(ApiFactory.TestPass);
+        await Assert.That(logs).DoesNotContain(NewPass);
+        await Assert.That(logs).DoesNotContain(WrongPass);
+        await Assert.That(logs).Contains(session.UserId.ToString()); // se identifica por ID
     }
 
     // ---- RNF-03: límite «account» ----
 
-    [Fact]
+    [Test]
     public async Task La_peticion_once_de_cuenta_en_la_ventana_da_429()
     {
         await using var limited = new ApiFactory();
@@ -470,15 +461,15 @@ public class AccountTests(ApiFactory factory) : IClassFixture<ApiFactory>
         var session = await limited.CreateUserAsync();
 
         for (var i = 0; i < 10; i++)
-            Assert.Equal(HttpStatusCode.OK, (await session.Patch("/api/me", new { displayName = $"Nombre {i}" })).StatusCode);
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await session.Patch("/api/me", new { displayName = "Otro" })).StatusCode);
+            await Assert.That((await session.Patch("/api/me", new { displayName = $"Nombre {i}" })).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await session.Patch("/api/me", new { displayName = "Otro" })).StatusCode).IsEqualTo(HttpStatusCode.TooManyRequests);
         // GET /api/me no usa la política.
-        Assert.Equal(HttpStatusCode.OK, (await session.Get("/api/me")).StatusCode);
+        await Assert.That((await session.Get("/api/me")).StatusCode).IsEqualTo(HttpStatusCode.OK);
     }
 
     // ---- RNF-01: reconciliación entre instancias ----
 
-    [Fact]
+    [Test]
     public async Task La_reconciliacion_no_aborta_conexiones_de_usuarios_que_no_estaban_en_la_lectura()
     {
         // Equivale a una conexión abierta entre la copia de las conexiones y el aborto: su usuario no está en «stamps».
@@ -491,11 +482,11 @@ public class AccountTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
         await factory.Services.GetRequiredService<GroupReconciliationService>().RunOnceAsync(CancellationToken.None);
 
-        Assert.False(aborted);
-        Assert.Equal(HubConnectionState.Connected, hub.Connection.State);
+        await Assert.That(aborted).IsFalse();
+        await Assert.That(hub.Connection.State).IsEqualTo(HubConnectionState.Connected);
     }
 
-    [Fact]
+    [Test]
     public async Task La_reconciliacion_cierra_las_conexiones_con_stamp_obsoleto()
     {
         var session = await factory.CreateUserAsync();
@@ -508,7 +499,7 @@ public class AccountTests(ApiFactory factory) : IClassFixture<ApiFactory>
             .ExecuteUpdateAsync(s => s.SetProperty(u => u.SecurityStamp, Guid.NewGuid().ToString("N"))));
         var fixes = await factory.Services.GetRequiredService<GroupReconciliationService>().RunOnceAsync(CancellationToken.None);
 
-        Assert.True(fixes >= 1);
+        await Assert.That(fixes >= 1).IsTrue();
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 }

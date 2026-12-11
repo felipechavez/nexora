@@ -145,6 +145,8 @@ dotnet run --project api/src/Nexora.Api
 dotnet test api/Nexora.slnx
 ```
 
+Las pruebas usan TUnit sobre Microsoft.Testing.Platform, activado por el `global.json` de la raíz (lanza `dotnet test` desde el repositorio). Para ejecutar una sola clase: `dotnet test api/Nexora.slnx --treenode-filter "/*/*/<Clase>/*"`.
+
 Usan PostgreSQL, Redis, MinIO y LiveKit reales con Testcontainers (las mismas imágenes que el compose), así que Docker debe estar en marcha. La prueba con LiveKit real (`LiveKitRealTests`) además levanta el CLI oficial de LiveKit (`livekit/livekit-cli`, fijado por digest) como participante WebRTC y un túnel de Testcontainers (`testcontainers/sshd`) para recibir los webhooks en el equipo de pruebas; no hay un cliente WebRTC razonable en .NET y el audio en navegador se verifica en las e2e del cliente web (`web/e2e/voz.spec.ts`).
 
 ## Cliente web

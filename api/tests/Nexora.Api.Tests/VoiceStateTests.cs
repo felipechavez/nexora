@@ -2,13 +2,17 @@ using System.Net;
 using Nexora.Api.Realtime;
 using Nexora.Api.Tests.Support;
 using Nexora.Api.Voice;
+using TUnit.Assertions.Enums;
 using static Nexora.Api.Tests.Support.VoiceTestKit;
 
 namespace Nexora.Api.Tests;
 
-public class VoiceStateTests(ApiFactory factory) : IClassFixture<ApiFactory>
+[ClassDataSource<ApiFactory>(Shared = SharedType.PerClass)]
+[NotInParallel(nameof(VoiceStateTests))]
+[ParallelGroup(Tandas.T2)]
+public class VoiceStateTests(ApiFactory factory)
 {
-    [Fact]
+    [Test]
     public async Task El_estado_inicial_lista_todos_los_canales_de_voz_con_sus_participantes()
     {
         var w = await World.CreateAsync(factory);
@@ -19,17 +23,17 @@ public class VoiceStateTests(ApiFactory factory) : IClassFixture<ApiFactory>
 
         // Un miembro que NO está en la sala ve quién hay en cada canal.
         var state = await (await w.Owner.Get($"{w.Base}/voice")).ReadAsync<List<VoiceChannelState>>();
-        Assert.Equal([a.Id, b.Id], state.Select(s => s.ChannelId).ToArray()); // sin el canal de texto
-        Assert.Equal(["Miembro", "Admin"], state[0].Participants.Select(p => p.DisplayName).ToArray()); // por orden de entrada
-        Assert.Equal([w.Member.UserId, w.Admin.UserId], state[0].Participants.Select(p => p.UserId).ToArray());
-        Assert.Empty(state[1].Participants);
-        Assert.True(state[0].Version > 0);
+        await Assert.That(state.Select(s => s.ChannelId).ToArray()).IsEquivalentTo([a.Id, b.Id], CollectionOrdering.Matching); // sin el canal de texto
+        await Assert.That(state[0].Participants.Select(p => p.DisplayName).ToArray()).IsEquivalentTo(["Miembro", "Admin"], CollectionOrdering.Matching); // por orden de entrada
+        await Assert.That(state[0].Participants.Select(p => p.UserId).ToArray()).IsEquivalentTo([w.Member.UserId, w.Admin.UserId], CollectionOrdering.Matching);
+        await Assert.That(state[1].Participants).IsEmpty();
+        await Assert.That(state[0].Version > 0).IsTrue();
 
-        Assert.Equal(HttpStatusCode.NotFound, (await w.Outsider.Get($"{w.Base}/voice")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateAnonymous().GetAsync($"{w.Base}/voice")).StatusCode);
+        await Assert.That((await w.Outsider.Get($"{w.Base}/voice")).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await factory.CreateAnonymous().GetAsync($"{w.Base}/voice")).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
-    [Fact]
+    [Test]
     public async Task El_estado_no_filtra_campos_de_mas()
     {
         var w = await World.CreateAsync(factory);
@@ -37,11 +41,11 @@ public class VoiceStateTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await PostWebhookAsync(factory, Joined(voice.Id, w.Member.UserId));
 
         var raw = await (await w.Owner.Get($"{w.Base}/voice")).Content.ReadAsStringAsync();
-        Assert.DoesNotContain(w.Member.Email, raw);
-        Assert.DoesNotContain("PA_1", raw); // ni el sid de LiveKit
+        await Assert.That(raw).DoesNotContain(w.Member.Email);
+        await Assert.That(raw).DoesNotContain("PA_1"); // ni el sid de LiveKit
     }
 
-    [Fact]
+    [Test]
     public async Task Silenciarse_y_ensordecerse_actualiza_el_estado_y_avisa_a_todos()
     {
         var w = await World.CreateAsync(factory);
@@ -50,29 +54,29 @@ public class VoiceStateTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await PostWebhookAsync(factory, Joined(voice.Id, w.Member.UserId));
         var joined = await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Names(voice.Id, "Miembro"));
 
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Member.Put($"{w.Base}/voice/me", new { selfMute = true, selfDeaf = false })).StatusCode);
+        await Assert.That((await w.Member.Put($"{w.Base}/voice/me", new { selfMute = true, selfDeaf = false })).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         var muted = await owner.WaitForAsync(ChatEvents.VoiceStateChanged,
             p => p.GetProperty("participants")[0].GetProperty("selfMute").GetBoolean());
-        Assert.False(muted.GetProperty("participants")[0].GetProperty("selfDeaf").GetBoolean());
-        Assert.True(muted.GetProperty("version").GetInt64() > joined.GetProperty("version").GetInt64());
+        await Assert.That(muted.GetProperty("participants")[0].GetProperty("selfDeaf").GetBoolean()).IsFalse();
+        await Assert.That(muted.GetProperty("version").GetInt64() > joined.GetProperty("version").GetInt64()).IsTrue();
 
         // Ensordecerse implica silenciarse.
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Member.Put($"{w.Base}/voice/me", new { selfMute = false, selfDeaf = true })).StatusCode);
+        await Assert.That((await w.Member.Put($"{w.Base}/voice/me", new { selfMute = false, selfDeaf = true })).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         var deaf = await owner.WaitForAsync(ChatEvents.VoiceStateChanged,
             p => p.GetProperty("participants")[0].GetProperty("selfDeaf").GetBoolean());
-        Assert.True(deaf.GetProperty("participants")[0].GetProperty("selfMute").GetBoolean());
+        await Assert.That(deaf.GetProperty("participants")[0].GetProperty("selfMute").GetBoolean()).IsTrue();
 
         var state = await (await w.Owner.Get($"{w.Base}/voice")).ReadAsync<List<VoiceChannelState>>();
-        Assert.True(state.Single().Participants.Single().SelfDeaf);
+        await Assert.That(state.Single().Participants.Single().SelfDeaf).IsTrue();
 
         // Sin cambios no hay evento.
         var before = owner.Count(ChatEvents.VoiceStateChanged);
         await w.Member.Put($"{w.Base}/voice/me", new { selfMute = true, selfDeaf = true });
         await Task.Delay(300);
-        Assert.Equal(before, owner.Count(ChatEvents.VoiceStateChanged));
+        await Assert.That(owner.Count(ChatEvents.VoiceStateChanged)).IsEqualTo(before);
     }
 
-    [Fact]
+    [Test]
     public async Task Los_cambios_de_silencio_sobreviven_a_los_webhooks_repetidos_y_se_pierden_al_salir()
     {
         var w = await World.CreateAsync(factory);
@@ -83,15 +87,15 @@ public class VoiceStateTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await PostWebhookAsync(factory, Joined(voice.Id, w.Member.UserId)); // otro joined de la misma sesión
 
         var state = await (await w.Owner.Get($"{w.Base}/voice")).ReadAsync<List<VoiceChannelState>>();
-        Assert.True(state.Single().Participants.Single().SelfMute);
+        await Assert.That(state.Single().Participants.Single().SelfMute).IsTrue();
 
         await PostWebhookAsync(factory, Left(voice.Id, w.Member.UserId));
         await PostWebhookAsync(factory, Joined(voice.Id, w.Member.UserId, "PA_2", 5_000));
         state = await (await w.Owner.Get($"{w.Base}/voice")).ReadAsync<List<VoiceChannelState>>();
-        Assert.False(state.Single().Participants.Single().SelfMute);
+        await Assert.That(state.Single().Participants.Single().SelfMute).IsFalse();
     }
 
-    [Fact]
+    [Test]
     public async Task Solo_se_puede_cambiar_el_propio_estado_dentro_de_un_canal_de_voz_del_servidor()
     {
         var w = await World.CreateAsync(factory);
@@ -99,18 +103,18 @@ public class VoiceStateTests(ApiFactory factory) : IClassFixture<ApiFactory>
         await PostWebhookAsync(factory, Joined(voice.Id, w.Member.UserId));
         var body = new { selfMute = true, selfDeaf = false };
 
-        Assert.Equal(HttpStatusCode.Conflict, (await w.Admin.Put($"{w.Base}/voice/me", body)).StatusCode); // miembro, pero no está en la sala
-        Assert.Equal(HttpStatusCode.NotFound, (await w.Outsider.Put($"{w.Base}/voice/me", body)).StatusCode); // no miembro
-        Assert.Equal(HttpStatusCode.BadRequest, (await w.Member.Put($"{w.Base}/voice/me", new { selfMute = true })).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await w.Member.Put($"{w.Base}/voice/me", new { })).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateAnonymous().PutAsync($"{w.Base}/voice/me", null)).StatusCode);
+        await Assert.That((await w.Admin.Put($"{w.Base}/voice/me", body)).StatusCode).IsEqualTo(HttpStatusCode.Conflict); // miembro, pero no está en la sala
+        await Assert.That((await w.Outsider.Put($"{w.Base}/voice/me", body)).StatusCode).IsEqualTo(HttpStatusCode.NotFound); // no miembro
+        await Assert.That((await w.Member.Put($"{w.Base}/voice/me", new { selfMute = true })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await w.Member.Put($"{w.Base}/voice/me", new { })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await factory.CreateAnonymous().PutAsync($"{w.Base}/voice/me", null)).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
 
         // Estar en una sala de OTRO servidor no vale.
         var other = await World.CreateAsync(factory);
         var otherVoice = await other.CreateChannelAsync();
         await factory.AddMemberAsync(other.ServerId, w.Admin, Nexora.Api.Servers.ServerRole.Member);
         await PostWebhookAsync(factory, Joined(otherVoice.Id, w.Admin.UserId));
-        Assert.Equal(HttpStatusCode.Conflict, (await w.Admin.Put($"{w.Base}/voice/me", body)).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Member.Put($"{w.Base}/voice/me", body)).StatusCode);
+        await Assert.That((await w.Admin.Put($"{w.Base}/voice/me", body)).StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That((await w.Member.Put($"{w.Base}/voice/me", body)).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
     }
 }

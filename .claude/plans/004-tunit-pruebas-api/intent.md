@@ -76,12 +76,12 @@ A continuación dio seis categorías: camino exitoso, validaciones y reglas de n
 9. **Confirmación de las decisiones por defecto (2026-12-11).** El usuario aceptó las siete recomendaciones del plan:
    - `TUnit.Engine` y `TUnit.Assertions`, sin el metapaquete (decisión por defecto 1);
    - paralelismo limitado al número de núcleos (4);
-   - tandas de 4 clases con `[ParallelGroup]` (4);
+   - tandas de 6 clases con `[ParallelGroup]` (3 tandas; inicialmente 4 clases, ver la decisión de abajo);
    - conversión manual por reglas, sin `TUXU0001` (8);
    - sin `--minimum-expected-tests` en CI (9);
    - `casos-xunit.txt` y `casos-tunit.txt` versionados en esta carpeta (6);
    - commit del incremento 1 del plan 003 antes de empezar: ya está hecho.
-10. **Commits de referencia:** `2566f43` (plan 003), `eed0350` (pruebas de contrato del incremento 1 del plan 003) y `ddce952` (plan 004 antes de RF-09). Tras la decisión 12, la línea base y la comprobación de «producción intacta» ya no se miden contra `ddce952`, sino contra el commit `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables`, que hace el usuario (hash aún desconocido; en los documentos, «commit de referencia» o `<ref>`).
+10. **Commits de referencia:** `2566f43` (plan 003), `eed0350` (pruebas de contrato del incremento 1 del plan 003) y `ddce952` (plan 004 antes de RF-09). Tras la decisión 12, la línea base y la comprobación de «producción intacta» ya no se miden contra `ddce952`, sino contra el commit `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables`, hecho por el usuario: `a108fc7` (en los documentos, «commit de referencia» o `<ref>`).
 11. **Cobertura numérica: sin umbral por ahora.** Solo rige RF-09. El apartado de plan.md queda como información, sin tareas ni paquetes en este plan.
 12. **Línea base con paquetes actualizados.** El usuario pidió:
 
@@ -107,7 +107,7 @@ Las propuso este plan y el usuario las confirmó todas (decisión 9). Se detalla
 4. **Paralelismo como el de xUnit:**
    - `[NotInParallel(nameof(<Clase>))]` en las 32 clases: en serie dentro de cada clase y en paralelo entre clases.
    - `[assembly: ParallelLimiter<ProcessorCountLimit>]`, con un límite de `Environment.ProcessorCount` pruebas a la vez, como el `maxParallelThreads` por defecto de xUnit.
-   - **Tandas:** `[ParallelGroup]` en las 18 clases con fixture, con 4 clases como máximo por tanda, compuestas según la duración de la línea base. Sin tandas, TUnit intercala las clases y mantiene vivas casi todas las `ApiFactory` durante casi toda la suite (medido por el `supervisor` y reproducido en un proyecto desechable), y bajar el límite no lo evita. Con tandas, nunca hay más de 4 fábricas de clase vivas, a cambio de algo más de duración. Se valida en T-07 y T-13. Si la suite tarda más de 1,5 veces lo que tarda hoy, el usuario elige la contingencia: tandas de 6 o aceptar el intercalado.
+   - **Tandas:** `[ParallelGroup]` en las 18 clases con fixture, con 6 clases como máximo por tanda, compuestas según la duración de la línea base. Sin tandas, TUnit intercala las clases y mantiene vivas casi todas las `ApiFactory` durante casi toda la suite (medido por el `supervisor` y reproducido en un proyecto desechable), y bajar el límite no lo evita. Con tandas, nunca hay más de 6 fábricas de clase vivas, a cambio de algo más de duración. Se valida en T-07 y T-13. Si la suite tarda más de 1,5 veces lo que tarda hoy, el usuario elige la contingencia: tandas de 6 o aceptar el intercalado. **Decisión (2026-12-11):** con tandas de 4 la media fue 1,76 veces la línea base; el usuario eligió la contingencia 1 (tandas de 6, 3 tandas) y, tras medir 97,7 s (1,55 veces los 63 s de xUnit), la aceptó como diferencia asumida: los 3 s por encima del umbral de 1,5 caben en la dispersión entre ejecuciones (unos 10 s). Rige ahora: tandas de 6, como mucho 6 fábricas de clase vivas y pico total de 9 en T1 y T2 (medido: 8 en T1, 9 en T2, 6 en T3).
    - Sin `[Retry]` ni `[Timeout]`.
 5. **Migración en un solo incremento.** xUnit 2 y TUnit no pueden ejecutarse juntos con `dotnet test` en .NET 10 (ver plan.md). Dentro del incremento se trabaja por lotes: los archivos que aún no se han convertido se excluyen temporalmente con `<Compile Remove>`. El incremento solo se cierra cuando no queda ninguna exclusión.
 6. **Línea base en un incremento propio** y sin cambios de código: la lista normalizada de casos de xUnit se guarda en `casos-xunit.txt`, en esta carpeta, antes de tocar nada.
@@ -131,7 +131,7 @@ Todas resueltas por el usuario el 2026-12-11:
 | ¿`--minimum-expected-tests` en CI? | No |
 | ¿Versionar `casos-xunit.txt` y `casos-tunit.txt`? | Sí, en esta carpeta |
 | ¿Commit del incremento 1 del plan 003 antes de empezar? | Sí; hecho (`eed0350`) |
-| ¿Tandas de 4 clases o aceptar el intercalado? | Tandas de 4 con `[ParallelGroup]`; la «Contingencia» de plan.md sigue requiriendo su decisión si se activa |
+| ¿Tandas de 4 clases o aceptar el intercalado? | Inicialmente tandas de 4 con `[ParallelGroup]`. Con tandas de 4 la media fue 1,76 veces; el usuario eligió la contingencia 1 (2026-12-11) y aceptó las **tandas de 6** (3 tandas, como mucho 6 fábricas de clase vivas, pico total 9 en T1 y T2) con 1,55 veces |
 | ¿Medir la cobertura en porcentaje? | Sin umbral por ahora; solo rige RF-09 |
 
 ## Principios

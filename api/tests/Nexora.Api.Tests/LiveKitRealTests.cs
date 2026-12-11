@@ -17,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Nexora.Api.Realtime;
 using Nexora.Api.Tests.Support;
 using Nexora.Api.Voice;
+using TUnit.Assertions.Enums;
 using static Nexora.Api.Tests.Support.VoiceTestKit;
 
 namespace Nexora.Api.Tests;
@@ -27,6 +28,7 @@ namespace Nexora.Api.Tests;
 /// real es el CLI oficial de LiveKit en un contenedor (comparte la red del servidor). El audio y la conexión del
 /// navegador se verifican en las e2e del cliente web.
 /// </summary>
+[NotInParallel(nameof(LiveKitRealTests))]
 public class LiveKitRealTests
 {
     // Debe coincidir con infra/docker-compose.yml.
@@ -37,7 +39,7 @@ public class LiveKitRealTests
 
     private sealed record Captured(string Body, string Authorization);
 
-    [Fact]
+    [Test]
     public async Task Token_sala_webhook_firmado_listado_y_expulsion_contra_livekit_real()
     {
         await using var f = new ApiFactory { FakeRooms = null };
@@ -89,16 +91,16 @@ public class LiveKitRealTests
 
         // 1. El token que emite la API vale en un LiveKit real: el miembro entra en la sala por la señalización.
         var token = await (await w.Member.Post(TokenUrl(w, voice.Id))).ReadAsync<VoiceToken>();
-        Assert.Equal($"ws://{authority}", token.Url);
-        Assert.Equal(room, token.Room);
+        await Assert.That(token.Url).IsEqualTo($"ws://{authority}");
+        await Assert.That(token.Room).IsEqualTo(room);
         using var memberSocket = await JoinSignalAsync(token);
 
         // 2. Webhook firmado por LiveKit (room_started, creado al entrar el miembro): la API lo acepta; manipulado, lo rechaza.
         var started = await WaitHookAsync(captured, "room_started");
         using (var tampered = await anonymous.SendAsync(WebhookRequest(started.Body.Replace(room, "voice-" + Guid.NewGuid().ToString("N")), started.Authorization)))
-            Assert.Equal(HttpStatusCode.Unauthorized, tampered.StatusCode);
+            await Assert.That(tampered.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
         using (var valid = await anonymous.SendAsync(WebhookRequest(started.Body, started.Authorization)))
-            Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
+            await Assert.That(valid.StatusCode).IsEqualTo(HttpStatusCode.OK);
 
         // 3. Un participante WebRTC real (CLI de LiveKit, mismo espacio de red que el servidor) entra como el admin.
         await using var client = new ContainerBuilder(CliImage)
@@ -115,50 +117,49 @@ public class LiveKitRealTests
         // 4. participant_joined firmado por LiveKit → estado de voz → VoiceStateChanged para todos.
         var joined = await WaitHookAsync(captured, "participant_joined", w.Admin.UserId.ToString());
         using (var response = await anonymous.SendAsync(WebhookRequest(joined.Body, joined.Authorization)))
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Names(voice.Id, "Admin"));
 
         // 5. RoomService real: ListRooms y ListParticipants; la reconciliación recoge a quien no tuvo webhook (el miembro, solo señalización).
-        Assert.Contains(room, await rooms.ListRoomsAsync(default));
-        Assert.Equal(
-            new[] { w.Admin.UserId.ToString(), w.Member.UserId.ToString() }.Order(),
-            (await rooms.ListParticipantsAsync(room, default)).Select(p => p.Identity).Order());
-        Assert.True(await f.Services.GetRequiredService<VoiceReconciliationService>().RunOnceAsync(default) > 0);
+        await Assert.That(await rooms.ListRoomsAsync(default)).Contains(room);
+        await Assert.That((await rooms.ListParticipantsAsync(room, default)).Select(p => p.Identity).Order()).IsEquivalentTo(new[] { w.Admin.UserId.ToString(), w.Member.UserId.ToString() }.Order(), CollectionOrdering.Matching);
+        await Assert.That(await f.Services.GetRequiredService<VoiceReconciliationService>().RunOnceAsync(default) > 0).IsTrue();
         await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Names(voice.Id, "Miembro", "Admin"));
 
         // 6. Expulsar al admin: RemoveParticipant corta la conexión ya establecida y LiveKit avisa con participant_left.
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Owner.Delete($"{w.Base}/members/{w.Admin.UserId}")).StatusCode);
+        await Assert.That((await w.Owner.Delete($"{w.Base}/members/{w.Admin.UserId}")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await owner.WaitForAsync(ChatEvents.VoiceStateChanged, Names(voice.Id, "Miembro"));
         var left = await WaitHookAsync(captured, "participant_left", w.Admin.UserId.ToString());
         using (var response = await anonymous.SendAsync(WebhookRequest(left.Body, left.Authorization)))
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(w.Member.UserId.ToString(), Assert.Single(await rooms.ListParticipantsAsync(room, default)).Identity);
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var remaining = await Assert.That(await rooms.ListParticipantsAsync(room, default)).HasSingleItem();
+        await Assert.That(remaining.Identity).IsEqualTo(w.Member.UserId.ToString());
 
         // 7. Y al miembro: su WebSocket (conexión ya establecida con un token aún vigente) se cierra.
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Owner.Delete($"{w.Base}/members/{w.Member.UserId}")).StatusCode);
+        await Assert.That((await w.Owner.Delete($"{w.Base}/members/{w.Member.UserId}")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await ExpectClosedAsync(memberSocket);
-        Assert.Empty(await rooms.ListParticipantsAsync(room, default));
+        await Assert.That(await rooms.ListParticipantsAsync(room, default)).IsEmpty();
 
         // 8. Idempotencia contra el servidor real: sacar a quien no está o borrar una sala inexistente no es un error.
         await rooms.RemoveParticipantAsync(room, w.Member.UserId.ToString(), default);
         await rooms.RemoveParticipantAsync($"voice-{Guid.NewGuid():N}", w.Member.UserId.ToString(), default);
         await rooms.DeleteRoomAsync($"voice-{Guid.NewGuid():N}", default);
-        Assert.Empty(await rooms.ListParticipantsAsync($"voice-{Guid.NewGuid():N}", default));
+        await Assert.That(await rooms.ListParticipantsAsync($"voice-{Guid.NewGuid():N}", default)).IsEmpty();
 
         // 9. Borrar el canal borra la sala real y desconecta a quien siga dentro.
         var ownerToken = await (await w.Owner.Post(TokenUrl(w, voice.Id))).ReadAsync<VoiceToken>();
         using var ownerSocket = await JoinSignalAsync(ownerToken);
-        Assert.Single(await rooms.ListParticipantsAsync(room, default));
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Owner.Delete($"{w.Base}/channels/{voice.Id}")).StatusCode);
+        await Assert.That(await rooms.ListParticipantsAsync(room, default)).HasSingleItem();
+        await Assert.That((await w.Owner.Delete($"{w.Base}/channels/{voice.Id}")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await ExpectClosedAsync(ownerSocket);
-        Assert.DoesNotContain(room, await rooms.ListRoomsAsync(default));
+        await Assert.That(await rooms.ListRoomsAsync(default)).DoesNotContain(room);
     }
 
     /// <summary>
     /// Moderación de voz contra un LiveKit real: UpdateParticipant quita (y devuelve) el permiso de micrófono y de pantalla de
     /// quien ya está conectado, sin tocar el resto de sus permisos, su nombre ni su conexión.
     /// </summary>
-    [Fact]
+    [Test]
     public async Task Silenciar_y_cortar_pantalla_cambian_los_permisos_en_vivo_contra_livekit_real()
     {
         await using var f = new ApiFactory { FakeRooms = null };
@@ -196,43 +197,47 @@ public class LiveKitRealTests
         var token = await (await w.Member.Post(TokenUrl(w, voice.Id))).ReadAsync<VoiceToken>();
         using var socket = await JoinSignalAsync(token);
         var before = await PermissionsAsync();
-        Assert.Equal(["Microphone", "ScreenShare", "ScreenShareAudio"], before.Sources);
-        Assert.Equal("Miembro", before.Name);
-        Assert.True(Assert.Single(await rooms.ListParticipantsAsync(room, default)).MicrophoneAllowed);
+        await Assert.That(before.Sources).IsEquivalentTo(["Microphone", "ScreenShare", "ScreenShareAudio"], CollectionOrdering.Matching);
+        await Assert.That(before.Name).IsEqualTo("Miembro");
+        var initial = await Assert.That(await rooms.ListParticipantsAsync(room, default)).HasSingleItem();
+        await Assert.That(initial.MicrophoneAllowed).IsTrue();
 
         // La reconciliación puebla el estado visible (aquí no hay webhooks): sin él no se sabe en qué sala está.
         await f.Services.GetRequiredService<VoiceReconciliationService>().RunOnceAsync(default);
 
         // Silencio de servidor: LiveKit acepta la llamada y el permiso cambia en vivo; la conexión y el resto siguen igual.
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Admin.Put($"{w.Base}/voice/mutes/{w.Member.UserId}", new { })).StatusCode);
+        await Assert.That((await w.Admin.Put($"{w.Base}/voice/mutes/{w.Member.UserId}", new { })).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         var muted = await PermissionsAsync();
-        Assert.Equal(["ScreenShare", "ScreenShareAudio"], muted.Sources);
-        Assert.True(muted.CanPublish);
-        Assert.Equal("Miembro", muted.Name);
-        Assert.False(Assert.Single(await rooms.ListParticipantsAsync(room, default)).MicrophoneAllowed);
-        Assert.Equal(WebSocketState.Open, socket.State);
+        await Assert.That(muted.Sources).IsEquivalentTo(["ScreenShare", "ScreenShareAudio"], CollectionOrdering.Matching);
+        await Assert.That(muted.CanPublish).IsTrue();
+        await Assert.That(muted.Name).IsEqualTo("Miembro");
+        var whileMuted = await Assert.That(await rooms.ListParticipantsAsync(room, default)).HasSingleItem();
+        await Assert.That(whileMuted.MicrophoneAllowed).IsFalse();
+        await Assert.That(socket.State).IsEqualTo(WebSocketState.Open);
 
         // Cortar pantalla: quita pantalla y su audio, y respeta el silencio ya aplicado.
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Admin.Post($"{w.Base}/voice/{w.Member.UserId}/stop-screen")).StatusCode);
+        await Assert.That((await w.Admin.Post($"{w.Base}/voice/{w.Member.UserId}/stop-screen")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         var stopped = await PermissionsAsync(); // sin ninguna fuente permitida: CanPublish a false (lista vacía = todas en LiveKit)
-        Assert.False(stopped.CanPublish);
-        Assert.False(Assert.Single(await rooms.ListParticipantsAsync(room, default)).MicrophoneAllowed);
+        await Assert.That(stopped.CanPublish).IsFalse();
+        var afterStop = await Assert.That(await rooms.ListParticipantsAsync(room, default)).HasSingleItem();
+        await Assert.That(afterStop.MicrophoneAllowed).IsFalse();
 
         // Quitar el silencio devuelve solo el micrófono (la pantalla sigue cortada hasta pedir otro token).
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Admin.Delete($"{w.Base}/voice/mutes/{w.Member.UserId}")).StatusCode);
+        await Assert.That((await w.Admin.Delete($"{w.Base}/voice/mutes/{w.Member.UserId}")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         var restored = await PermissionsAsync();
-        Assert.Equal(["Microphone"], restored.Sources);
-        Assert.True(restored.CanPublish);
-        Assert.True(Assert.Single(await rooms.ListParticipantsAsync(room, default)).MicrophoneAllowed);
+        await Assert.That(restored.Sources).IsEquivalentTo(["Microphone"], CollectionOrdering.Matching);
+        await Assert.That(restored.CanPublish).IsTrue();
+        var afterRestore = await Assert.That(await rooms.ListParticipantsAsync(room, default)).HasSingleItem();
+        await Assert.That(afterRestore.MicrophoneAllowed).IsTrue();
 
         // Idempotencia: quien no está en la sala no es un error.
         await rooms.SetPublishPermissionsAsync(room, Guid.NewGuid().ToString(), false, false, default);
         await rooms.SetPublishPermissionsAsync($"voice-{Guid.NewGuid():N}", id, false, false, default);
 
         // Desconectar: RemoveParticipant por la outbox cierra la conexión real.
-        Assert.Equal(HttpStatusCode.NoContent, (await w.Admin.Post($"{w.Base}/voice/{w.Member.UserId}/disconnect")).StatusCode);
+        await Assert.That((await w.Admin.Post($"{w.Base}/voice/{w.Member.UserId}/disconnect")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await ExpectClosedAsync(socket);
-        Assert.Empty(await rooms.ListParticipantsAsync(room, default));
+        await Assert.That(await rooms.ListParticipantsAsync(room, default)).IsEmpty();
     }
 
     private static async Task<ClientWebSocket> JoinSignalAsync(VoiceToken token)
@@ -240,7 +245,7 @@ public class LiveKitRealTests
         var socket = new ClientWebSocket();
         await socket.ConnectAsync(
             new Uri($"{token.Url}/rtc?access_token={Uri.EscapeDataString(token.Token)}&auto_subscribe=1&sdk=js&version=2.0.0&protocol=15"), default);
-        Assert.NotEmpty(await ReceiveAsync(socket)); // JoinResponse (protobuf): LiveKit aceptó el token
+        await Assert.That(await ReceiveAsync(socket)).IsNotEmpty(); // JoinResponse (protobuf): LiveKit aceptó el token
         return socket;
     }
 
@@ -265,7 +270,7 @@ public class LiveKitRealTests
             }
         }
         catch (WebSocketException) { /* cierre sin handshake: también es una desconexión */ }
-        Assert.NotEqual(WebSocketState.Open, socket.State);
+        await Assert.That(socket.State).IsNotEqualTo(WebSocketState.Open);
     }
 
     private static async Task<Captured> WaitHookAsync(ConcurrentQueue<Captured> queue, string name, string? containing = null)
