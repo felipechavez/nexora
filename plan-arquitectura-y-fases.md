@@ -80,6 +80,9 @@ Regla: si los usuarios son mayoritariamente Windows → Tauri. Si necesitas macO
 ## Orden seguido
 Web primero (texto → voz → pantalla) con .NET + LiveKit, después producción (Fase 6) y, por último, el escritorio con Tauri (Fase 5), porque la app carga la web ya desplegada y su auto-update depende del servidor de producción.
 
+## Próximo sprint
+- API gateway con YARP.
+
 ## Pendiente
 - Validación en el VPS real: Let's Encrypt, TURN/TLS desde fuera de la red, y los scripts de backup y restauración en Linux.
 - Probar en Firefox y Safari (cliente web, incluido el cifrado E2E).
