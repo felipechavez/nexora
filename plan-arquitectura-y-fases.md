@@ -82,6 +82,7 @@ Web primero (texto → voz → pantalla) con .NET + LiveKit, después producció
 
 ## Próximo sprint
 - API gateway con YARP.
+- Poder agregar sonidos de entrada y salida de un miembro.
 
 ## Pendiente
 - Validación en el VPS real: Let's Encrypt, TURN/TLS desde fuera de la red, y los scripts de backup y restauración en Linux.
