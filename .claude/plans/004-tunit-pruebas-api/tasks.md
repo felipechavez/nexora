@@ -2,14 +2,14 @@
 
 Documentos relacionados: [intent.md](intent.md) · [specs.md](specs.md) · [plan.md](plan.md)
 
-Estado: incremento 1 hecho (T-01 a T-03), pendiente de la revisión T-04 del `supervisor`; el resto sin empezar. Empieza cuando el incremento 1 del plan 003 está aprobado y con commit; al terminar se retoma el plan 003 en su incremento 2. Rutas de pruebas relativas a `api/tests/Nexora.Api.Tests/`. Verificación común **al cerrar cada incremento** (no cada tarea), con Docker en marcha: `dotnet build api/Nexora.slnx` y `dotnet test api/Nexora.slnx` en verde, sin cambios en `api/src` (RNF-01). Dentro del incremento 2, el proyecto no compila entre T-05 y T-06: se han quitado los paquetes de xUnit y el soporte aún no se ha convertido. Desde T-06, cada lote termina compilando y en verde sobre lo que ya está convertido. Los mensajes de commit siguen Conventional Commits, no llevan atribución a IA y los ejecuta el usuario.
+Estado: incremento 1 hecho (T-01 a T-03), pendiente de la revisión T-04 del `supervisor`; el resto sin empezar. Commit de referencia (`<ref>`, sustituye a `ddce952`): `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables`, pendiente de que lo haga el usuario (hash aún desconocido). Empieza cuando el incremento 1 del plan 003 está aprobado y con commit; al terminar se retoma el plan 003 en su incremento 2. Rutas de pruebas relativas a `api/tests/Nexora.Api.Tests/`. Verificación común **al cerrar cada incremento** (no cada tarea), con Docker en marcha: `dotnet build api/Nexora.slnx` y `dotnet test api/Nexora.slnx` en verde, sin cambios en `api/src` (RNF-01). Dentro del incremento 2, el proyecto no compila entre T-05 y T-06: se han quitado los paquetes de xUnit y el soporte aún no se ha convertido. Desde T-06, cada lote termina compilando y en verde sobre lo que ya está convertido. Los mensajes de commit siguen Conventional Commits, no llevan atribución a IA y los ejecuta el usuario.
 
 ## 1. Línea base (sin cambios en `api/`)
 
 - [x] **T-01** Precondiciones y versiones.
   - Requisitos: RF-08, RNF-02.
   - Archivos: ninguno (comprobación). La versión elegida se anota en esta tarea.
-  - Dependencias: T-03 del plan 003 aprobada por el `supervisor` y con commit del usuario. Cumplido: commit `eed0350`. La referencia de este plan es `ddce952`.
+  - Dependencias: T-03 del plan 003 aprobada por el `supervisor` y con commit del usuario. Cumplido: commit `eed0350`. La referencia de este plan era `ddce952`; pasa a ser el commit de referencia `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables` (ver el estado al inicio).
   - Hecho cuando:
     - `git status` no muestra cambios en `api/` ni en `.github/`;
     - nuget.org confirma la última versión estable 1.x de `TUnit.Engine` y `TUnit.Assertions` (1.91.0 desde 2026-12-10; la 1.90.6 era la última al redactar), con licencia MIT y dependencias transitivas MIT en `net10.0`;
@@ -20,7 +20,7 @@ Estado: incremento 1 hecho (T-01 a T-03), pendiente de la revisión T-04 del `su
   - Archivos: ninguno en el repositorio. El TRX va al scratchpad.
   - Dependencias: T-01.
   - Hecho cuando (referencia: 435 casos, según la revisión del incremento 1 del plan 003): `dotnet test api/Nexora.slnx --logger "trx;LogFileName=xunit.trx" --results-directory <scratchpad>/linea-base` termina con 0 errores y 0 omitidos, y aquí quedan anotados el total de casos y la duración. Si algún caso falla, se detiene el plan y se informa: la línea base debe estar en verde.
-  - Notas (2026-12-11): línea base con xUnit en `ddce952`: **435 superados, 0 con error, 0 omitidos, total 435**, duración **1 m 14 s** según `dotnet test` (1 m 26 s con compilación). El TRX tiene 435 resultados, todos `Passed`, y no se versiona.
+  - Notas (2026-12-11, repetida tras actualizar los paquetes): línea base con xUnit en `ddce952` más la actualización de paquetes de `api/` y `dotnet-tools.json`, es decir, el contenido del commit de referencia (sin commit al medir; `Microsoft.NET.Test.Sdk` 18.13.0, `xunit.runner.visualstudio` 4.0.2, `coverlet.collector` 10.1.1 y familia .NET 10.0.16): **435 superados, 0 con error, 0 omitidos, total 435**, duración **1 m 3 s** según `dotnet test` (1 m 11 s con compilación, partiendo de `dotnet clean`). El TRX tiene 435 resultados, todos `Passed`, y no se versiona. Una ejecución anterior con los mismos paquetes también dio 435 en verde. Sustituye a la medición con los paquetes antiguos (1 m 14 s; 1 m 26 s con compilación).
 - [x] **T-03** Lista normalizada de casos de xUnit.
   - Requisitos: RF-07, RNF-05.
   - Archivos: `.claude/plans/004-tunit-pruebas-api/casos-xunit.txt` (nuevo).
@@ -30,24 +30,25 @@ Estado: incremento 1 hecho (T-01 a T-03), pendiente de la revisión T-04 del `su
     - el total coincide con el recuento estático (`[Fact]` + filas de `[InlineData]` + 40 de `Hierarchy()`);
     - el script de normalización se queda en el scratchpad;
     - aquí quedan anotadas la duración por clase del TRX y la composición de las tandas de RF-04: las 18 clases con fixture ordenadas por duración, de mayor a menor, y agrupadas de 4 en 4.
-  - Notas (2026-12-11): `casos-xunit.txt` tiene 435 casos en 32 clases, más el resumen por clase. Coincide con el recuento estático: 290 `[Fact]` + 105 filas de `[InlineData]` + 40 de `Hierarchy()` = 435. Sin casos duplicados y sin anomalías de normalización. El script de normalización queda en el scratchpad.
-  - Duración por clase (suma de las duraciones de sus casos en el TRX, en segundos; no incluye el arranque de la fixture; solo informativa para componer tandas). Clases con fixture: ValidationContractTests 52,7; ModerationTests 52,2; MessageTests 29,5; VoiceTokenTests 28,9; PermissionTests 28,3; HubTests 27,2; AuthTests 21,1; AccountTests 20,7; AttachmentTests 18,3; ChannelE2eeTests 16,1; AvatarTests 14,2; InviteTests 13,2; JwtValidationTests 8,1; VoiceStateTests 8,0; PresenceReaperTests 7,9; IsolationTests 7,3; UnreadTests 6,7; EndpointMapTests 1,4. Clases sin fixture: VoiceWebhookTests 51,9; VoiceRevocationTests 47,9; RevocationTests 44,4; HubResilienceTests 42,9; LiveKitRealTests 39,3; VoiceReconcileTests 33,5; ForwardedHeadersTests 21,6; MetricsTests 18,4; GroupOperationTimeoutTests 16,9; LogPrivacyTests 15,7; ModerationLiveKitFailureTests 9,7; TwoInstanceTests 9,5; AvatarImagesTests 0,1; RequestLogPrivacyTests 0,0.
-  - Tandas de RF-04 (18 clases con fixture, de mayor a menor duración, de 4 en 4): **T1** ValidationContractTests, ModerationTests, MessageTests, VoiceTokenTests; **T2** PermissionTests, HubTests, AuthTests, AccountTests; **T3** AttachmentTests, ChannelE2eeTests, AvatarTests, InviteTests; **T4** JwtValidationTests, VoiceStateTests, PresenceReaperTests, IsolationTests; **T5** UnreadTests, EndpointMapTests.
+  - Notas (2026-12-11): `casos-xunit.txt` tiene 435 casos en 32 clases, más el resumen por clase. Coincide con el recuento estático: 290 `[Fact]` + 105 filas de `[InlineData]` + 40 de `Hierarchy()` = 435. Sin casos duplicados y sin anomalías de normalización. El script de normalización queda en el scratchpad. Regenerada tras actualizar los paquetes: la lista es idéntica a la anterior.
+  - Duración por clase (suma de las duraciones de sus casos en el TRX, en segundos; no incluye el arranque de la fixture; solo informativa para componer tandas; varía entre ejecuciones). Clases con fixture: ValidationContractTests 56,4; ModerationTests 48,1; PermissionTests 33,9; MessageTests 24,3; AccountTests 23,5; InviteTests 17,1; HubTests 16,3; VoiceTokenTests 14,9; AttachmentTests 14,2; VoiceStateTests 11,7; AvatarTests 11,1; AuthTests 10,7; ChannelE2eeTests 8,7; UnreadTests 6,8; IsolationTests 5,3; JwtValidationTests 3,0; PresenceReaperTests 2,4; EndpointMapTests 0,7. Clases sin fixture: VoiceWebhookTests 39,5; HubResilienceTests 32,4; RevocationTests 30,8; GroupOperationTimeoutTests 24,7; VoiceReconcileTests 24,3; LiveKitRealTests 19,6; VoiceRevocationTests 18,5; TwoInstanceTests 17,0; LogPrivacyTests 12,7; ForwardedHeadersTests 7,2; ModerationLiveKitFailureTests 6,9; MetricsTests 5,5; RequestLogPrivacyTests 0,1; AvatarImagesTests 0,0.
+  - Tandas de RF-04 (18 clases con fixture, de mayor a menor duración, de 4 en 4): **T1** ValidationContractTests, ModerationTests, PermissionTests, MessageTests; **T2** AccountTests, InviteTests, HubTests, VoiceTokenTests; **T3** AttachmentTests, VoiceStateTests, AvatarTests, AuthTests; **T4** ChannelE2eeTests, UnreadTests, IsolationTests, JwtValidationTests; **T5** PresenceReaperTests, EndpointMapTests.
 - [ ] **T-04** Revisión del `supervisor` del incremento 1.
   - Requisitos: RF-07, RF-08, RF-09.
   - Archivos: ninguno (revisión).
   - Dependencias: T-01 a T-03.
-  - Hecho cuando: el informe es `APROBADO` y confirma que `casos-xunit.txt` cuadra con el código (por clase y por método parametrizado) y que no hay cambios en `api/`. El informe dice cómo queda RF-09; en este incremento no hay código nuevo, así que no aplica.
+  - Hecho cuando: el informe es `APROBADO` y confirma que `casos-xunit.txt` cuadra con el código (por clase y por método parametrizado) y que en `api/` no hay más cambios que la actualización de paquetes e imágenes del commit de referencia (csproj de la API y de pruebas, `api/Dockerfile`), sin código de pruebas ni de producción. El informe dice cómo queda RF-09; en este incremento no hay código nuevo, así que no aplica.
 
 ## 2. Migración a TUnit
 
 - [ ] **T-05** Infraestructura.
   - Requisitos: RF-01, RF-02, RF-04, RNF-02.
   - Archivos: `global.json` (nuevo, en la raíz); `Nexora.Api.Tests.csproj`; `Support/TestExecution.cs` (nuevo).
-  - Dependencias: T-04.
+  - Dependencias: T-04 y el commit de referencia hecho por el usuario (sin él no hay `<ref>` contra el que comprobar RNF-01).
   - Hecho cuando:
     - el `global.json` es el de plan.md;
-    - el csproj tiene los seis paquetes de plan.md con la versión de T-01, sin `<Using Include="Xunit" />`, y lleva un `ItemGroup` temporal con `<Compile Remove>` para cada archivo `*Tests.cs`;
+    - el csproj tiene los seis paquetes de plan.md: los dos de TUnit con la versión de T-01 y los cuatro que se quedan con la del commit de referencia (`Microsoft.AspNetCore.Mvc.Testing` y `Microsoft.AspNetCore.SignalR.Client` 10.0.16, `Testcontainers.*` 4.17.0), sin bajar ninguna;
+    - el csproj no tiene `<Using Include="Xunit" />` y lleva un `ItemGroup` temporal con `<Compile Remove>` para cada archivo `*Tests.cs`;
     - `TestExecution.cs` declara `ProcessorCountLimit`, el `ParallelLimiter` de ensamblado y las constantes de `Tandas` de T-03;
     - la restauración no muestra avisos de auditoría. Si los muestra, se consulta al usuario;
     - no se exige compilar: el proyecto vuelve a compilar en T-06.
@@ -104,7 +105,7 @@ Estado: incremento 1 hecho (T-01 a T-03), pendiente de la revisión T-04 del `su
     - no hay supresiones de analizadores nuevas;
     - `dotnet list ... package --include-transitive` no muestra `CodeCoverage`, `Telemetry` ni `ApplicationInsights`;
     - build sin advertencias y suite completa en verde;
-    - `git diff --stat ddce952` sin `api/src`;
+    - `git diff --stat <ref>` (commit de referencia) sin `api/src`;
     - los huecos evidentes de RF-09 vistos al convertir (lotes A a D) quedan en «Deuda de cobertura», sin cubrirlos.
 - [ ] **T-12** Comparación de casos y de aserciones.
   - Requisitos: RF-07, RNF-04, RNF-05.
@@ -112,7 +113,7 @@ Estado: incremento 1 hecho (T-01 a T-03), pendiente de la revisión T-04 del `su
   - Dependencias: T-11.
   - Hecho cuando:
     - `casos-tunit.txt` tiene el mismo total y los mismos casos por método que `casos-xunit.txt`, y las líneas con argumentos coinciden tras normalizar (las diferencias solo de formato se listan en el informe);
-    - el informe incluye una tabla por archivo con las aserciones antes (`Assert.`, en `ddce952`) y después (`Assert.That(`), y explica cada diferencia;
+    - el informe incluye una tabla por archivo con las aserciones antes (`Assert.`, en el commit de referencia) y después (`Assert.That(`), y explica cada diferencia;
     - todas las llamadas a `IsEquivalentTo(` llevan `CollectionOrdering.Matching`.
 - [ ] **T-13** Estabilidad y duración.
   - Requisitos: RF-04, RNF-03, RNF-06.
@@ -120,7 +121,8 @@ Estado: incremento 1 hecho (T-01 a T-03), pendiente de la revisión T-04 del `su
   - Dependencias: T-12.
   - Hecho cuando:
     - dos ejecuciones completas más, sin cambios entre ellas, terminan en verde (tres en total con la de T-11), y aquí quedan anotados el total, los errores y la duración de cada una;
-    - en una de las tres ejecuciones, el contador temporal de T-07 mide el máximo de fábricas de clase vivas (≤ 4) y el total de `ApiFactory` vivas (pico esperado: 5 en la tanda de `ValidationContractTests`), y se retira después;
+    - en una de las tres ejecuciones, el contador temporal de T-07 mide el máximo de fábricas de clase vivas (≤ 4) y el total de `ApiFactory` vivas (máximo posible: 7 en T2, con 4 fixtures más las fábricas propias de `AccountTests`, `HubTests` y `VoiceTokenTests`; 6 en T1 por `ValidationContractTests` y `MessageTests`; 5 en T3 por `AuthTests`; ver plan.md), y se retira después. Si se mide más de 7, se explica qué casos lo causan;
+    - **aviso (sin cambiar umbrales):** el `supervisor` estima que las tandas pueden hacer que la suite supere 1,5 veces la duración de xUnit y activar la «Contingencia». Es una estimación; se decide con la medición real de esta tarea;
     - si la duración media supera 1,5 veces la de T-02, se informa al usuario y se decide aquí la «Contingencia» de plan.md: tandas de 6 o aceptar el intercalado, con su medición de conexiones. Lo decide el usuario y queda anotado;
     - si hay un fallo intermitente, se aplica RNF-03 antes de seguir.
 - [ ] **T-14** Revisión del `supervisor` del incremento 2.
@@ -155,7 +157,7 @@ Estado: incremento 1 hecho (T-01 a T-03), pendiente de la revisión T-04 del `su
   - Requisitos: RNF-01, RNF-05, RNF-07.
   - Archivos: ninguno.
   - Dependencias: T-15, T-16, T-17.
-  - Hecho cuando: build y test en verde; `git diff --stat ddce952` dentro de los límites de RNF-01; `node .githooks/scan-leaks.mjs --all` limpio; el estado de este archivo está actualizado.
+  - Hecho cuando: build y test en verde; `git diff --stat <ref>` (commit de referencia) dentro de los límites de RNF-01; `node .githooks/scan-leaks.mjs --all` limpio; el estado de este archivo está actualizado.
 - [ ] **T-19** Revisión final del `supervisor`.
   - Requisitos: todos.
   - Archivos: ninguno (revisión).

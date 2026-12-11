@@ -7,7 +7,8 @@ Cada requisito tiene un identificador, una descripción y criterios de aceptaci�
 Términos:
 
 - **Caso:** cada resultado de ejecución. Un `[Fact]` es un caso. Un `[Theory]` aporta un caso por cada fila de `[InlineData]` y por cada elemento de su `[MemberData]`.
-- **Línea base:** la ejecución con xUnit en el commit `ddce952`. Incluye el incremento 1 del plan 003 (pruebas de contrato en `eed0350`) y el plan 004 antes de añadir RF-09: 435 casos, todos superados, según la revisión de ese incremento (316 de `9d5cc03` + 119 nuevos). T-02 lo vuelve a confirmar. Es la referencia de todos los recuentos.
+- **Commit de referencia (`<ref>`):** el commit `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables`, que hace el usuario (hash aún desconocido). Sustituye a `ddce952`: contiene `ddce952` más la actualización de paquetes de la API y de las pruebas (familia .NET 10.0.16, `AWSSDK.S3` 4.1.4.3, `Microsoft.NET.Test.Sdk` 18.13.0, `xunit.runner.visualstudio` 4.0.2, `coverlet.collector` 10.1.1), `dotnet-ef` 10.0.16 e imágenes del `api/Dockerfile` (SDK 10.0.405, aspnet 10.0.16). Detalle en plan.md.
+- **Línea base:** la ejecución con xUnit en el commit de referencia. Incluye el incremento 1 del plan 003 (pruebas de contrato en `eed0350`) y el plan 004 antes de añadir RF-09: 435 casos, todos superados (316 de `9d5cc03` + 119 nuevos). T-02 la repitió con los paquetes actualizados: 435 de 435 y la misma lista de casos. Es la referencia de todos los recuentos.
 
 ## Requisitos funcionales
 
@@ -27,13 +28,13 @@ Términos:
 
 - Se eliminan del csproj `xunit`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk` y `coverlet.collector` (`Nexora.Api.Tests.csproj:12,15,18,19`), y también `<Using Include="Xunit" />` (`:22-24`).
 - Se añaden `TUnit.Engine` y `TUnit.Assertions`, con la misma versión fija (sin rangos ni comodines) y licencia MIT comprobada en nuget.org.
-- No se añade ningún otro paquete. `Microsoft.AspNetCore.Mvc.Testing`, `Microsoft.AspNetCore.SignalR.Client`, `Testcontainers.PostgreSql` y `Testcontainers.Redis` se quedan con su versión actual.
+- No se añade ningún otro paquete. `Microsoft.AspNetCore.Mvc.Testing` y `Microsoft.AspNetCore.SignalR.Client` (10.0.16) y `Testcontainers.PostgreSql` y `Testcontainers.Redis` (4.17.0) se quedan con la versión del commit de referencia. No se baja ninguna versión.
 - `TreatWarningsAsErrors=true` (`:8`) se mantiene.
 
 **Criterios de aceptación**
 
 - `grep -rn "xunit\|Xunit\|coverlet\|Microsoft.NET.Test.Sdk" api/tests --include=*.cs --include=*.csproj` no devuelve nada.
-- `dotnet list api/tests/Nexora.Api.Tests package` muestra exactamente seis paquetes directos: los cuatro que se quedan y los dos de TUnit.
+- `dotnet list api/tests/Nexora.Api.Tests package` muestra exactamente seis paquetes directos: los cuatro que se quedan, con una versión igual o mayor que la del commit de referencia, y los dos de TUnit.
 - `dotnet build api/Nexora.slnx` termina con 0 advertencias y 0 errores.
 
 ### RF-03 Fixtures y ciclo de vida
@@ -70,7 +71,7 @@ Términos:
 
 - El número de `[NotInParallel(nameof(` es igual al número de clases con `[Test]` (32 más las que añada el incremento 1 del plan 003, si las hay). Se comprueba con `grep`.
 - Dado `LiveKitRealTests` (dos casos que usan `TestcontainersSettings.ExposeHostPortsAsync`, `LiveKitRealTests.cs:60`), cuando se ejecuta la suite, entonces sus casos no se solapan.
-- Con el contador temporal de T-07 y T-13, el máximo de fábricas de clase vivas a la vez es ≤ 4, o el tamaño de tanda que se acuerde en la contingencia. El total de `ApiFactory` vivas, contando las que crean los casos, puede superarlo. En la tanda de `ValidationContractTests`, que crea una fábrica propia con reloj fijo (`ValidationContractTests.cs:855`), el pico esperado es 5. Las demás clases con fixture que crean fábricas propias (p. ej. `AuthTests`, `VoiceTokenTests`) suman como mucho una por caso en curso.
+- Con el contador temporal de T-07 y T-13, el máximo de fábricas de clase vivas a la vez es ≤ 4, o el tamaño de tanda que se acuerde en la contingencia. El total de `ApiFactory` vivas, contando las que crean los casos, puede superarlo: cada clase con fixture que crea fábricas propias suma como mucho una (un caso en curso, con `await using`). Con la composición de T-03 son `ValidationContractTests` y `MessageTests` en T1 (pico 6), `AccountTests`, `HubTests` y `VoiceTokenTests` en T2 (pico 7) y `AuthTests` en T3 (pico 5), así que el máximo posible es 4 + 3 = 7 (detalle con `ruta:línea` en plan.md, «Por qué este paralelismo»). Si se mide más, se explica qué casos lo causan.
 - Ninguna tanda tiene más de 4 clases, y toda clase con fixture tiene una.
 - No aparecen «too many clients» de PostgreSQL ni tiempos agotados de `HubProbe.WaitForAsync` en las tres ejecuciones de RNF-03.
 
@@ -205,7 +206,7 @@ Solo cambian `api/tests/Nexora.Api.Tests/**`, el `global.json` nuevo de la raíz
 
 **Criterios de aceptación**
 
-- `git diff --stat ddce952` del plan completo no incluye `api/src`, `api/Dockerfile`, `infra/`, `web/` ni `desktop/`.
+- `git diff --stat <ref>` (commit de referencia) del plan completo no incluye `api/src`, `api/Dockerfile`, `infra/`, `web/` ni `desktop/`.
 
 ### RNF-02 Dependencias y licencias
 
@@ -253,7 +254,7 @@ Ninguna conversión hace que una prueba pase en un caso en que antes fallaba. Se
 
 ### RNF-06 Tiempo de ejecución
 
-La duración de la suite se registra en la línea base y después de migrar. Si la de TUnit supera 1,5 veces la de xUnit, se informa al usuario y se decide en T-13 la «Contingencia» de las tandas (plan.md) antes de cerrar el incremento.
+La duración de la suite se registra en la línea base y después de migrar. Si la de TUnit supera 1,5 veces la de xUnit, se informa al usuario y se decide en T-13 la «Contingencia» de las tandas (plan.md) antes de cerrar el incremento. Aviso: el `supervisor` estima que con las tandas es posible superar ese 1,5; el umbral no cambia y se decide con la medición real de T-13.
 
 **Criterios de aceptación**
 

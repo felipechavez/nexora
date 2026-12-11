@@ -81,8 +81,13 @@ A continuación dio seis categorías: camino exitoso, validaciones y reglas de n
    - sin `--minimum-expected-tests` en CI (9);
    - `casos-xunit.txt` y `casos-tunit.txt` versionados en esta carpeta (6);
    - commit del incremento 1 del plan 003 antes de empezar: ya está hecho.
-10. **Commits de referencia:** `2566f43` (plan 003), `eed0350` (pruebas de contrato del incremento 1 del plan 003) y `ddce952` (plan 004 antes de RF-09). La línea base y la comprobación de «producción intacta» se miden contra `ddce952`.
+10. **Commits de referencia:** `2566f43` (plan 003), `eed0350` (pruebas de contrato del incremento 1 del plan 003) y `ddce952` (plan 004 antes de RF-09). Tras la decisión 12, la línea base y la comprobación de «producción intacta» ya no se miden contra `ddce952`, sino contra el commit `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables`, que hace el usuario (hash aún desconocido; en los documentos, «commit de referencia» o `<ref>`).
 11. **Cobertura numérica: sin umbral por ahora.** Solo rige RF-09. El apartado de plan.md queda como información, sin tareas ni paquetes en este plan.
+12. **Línea base con paquetes actualizados.** El usuario pidió:
+
+    > «actualicemos toda la linea base y paquetes a lo mas actual»
+
+    Se actualizaron los paquetes de la API y de las pruebas (familia .NET 10.0.16, `AWSSDK.S3` 4.1.4.3, `Microsoft.Bcl.Cryptography` 10.0.16, `Microsoft.NET.Test.Sdk` 18.13.0, `xunit.runner.visualstudio` 4.0.2, `coverlet.collector` 10.1.1), `dotnet-ef` 10.0.16 y las imágenes del `api/Dockerfile` (SDK 10.0.405, aspnet 10.0.16), y se repitió la línea base: 435 de 435 y la misma lista de casos. Ese cambio va en el commit de referencia de la decisión 10, no en este plan, y la migración no baja ninguna de esas versiones.
 
 ## Decisiones por defecto
 

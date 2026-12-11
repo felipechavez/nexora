@@ -8,7 +8,7 @@ Las rutas de pruebas son relativas a `api/tests/Nexora.Api.Tests/` salvo que se 
 
 - **Un solo proyecto de pruebas .NET** en la solución (`api/Nexora.slnx:5-7`).
   - `Nexora.Api.Tests.csproj:4-8`: `net10.0`, `Nullable`, `ImplicitUsings` y `TreatWarningsAsErrors=true`.
-  - Paquetes en `:12-19`: `coverlet.collector` 6.0.4, `Microsoft.NET.Test.Sdk` 17.14.1, `xunit` 2.9.3 y `xunit.runner.visualstudio` 3.1.4, más los cuatro que se quedan.
+  - Paquetes en `:12-19`, en el commit de referencia (ver «Commit de referencia» abajo): `coverlet.collector` 10.1.1, `Microsoft.NET.Test.Sdk` 18.13.0, `xunit` 2.9.3 y `xunit.runner.visualstudio` 4.0.2, que salen; y los cuatro que se quedan: `Microsoft.AspNetCore.Mvc.Testing` 10.0.16, `Microsoft.AspNetCore.SignalR.Client` 10.0.16, `Testcontainers.PostgreSql` 4.17.0 y `Testcontainers.Redis` 4.17.0.
   - `<Using Include="Xunit" />` en `:23`.
   - No hay `global.json`, `Directory.Build.*`, `*.runsettings` ni `xunit.runner.json` en el repositorio. xUnit corre, por tanto, con su configuración por defecto: cada clase es una colección, las colecciones corren en paralelo hasta tantas como núcleos lógicos y los casos de una clase van en serie.
 - **32 clases de prueba en 26 archivos**, contando `ValidationContractTests` en su estado actual:
@@ -54,6 +54,14 @@ Las rutas de pruebas son relativas a `api/tests/Nexora.Api.Tests/` salvo que se 
   - `.github/workflows/ci.yml:36-38` ejecuta `dotnet build api/Nexora.slnx` y `dotnet test api/Nexora.slnx --no-build` en `ubuntu-latest` con `setup-dotnet` `10.0.x`, sin `global-json-file`.
   - `api/Dockerfile` usa como contexto `api/` y no copia las pruebas (`api/.dockerignore:3`), así que el `global.json` de la raíz no le afecta.
 - **TestResults** está en `.gitignore:29`.
+- **Commit de referencia.** A petición del usuario («actualicemos toda la linea base y paquetes a lo mas actual»), la línea base se repitió con los paquetes y las imágenes de .NET actualizados. Ese cambio lo confirma el usuario en el commit `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables` (hash pendiente; aquí se escribe `<ref>`), que sustituye a `ddce952` como referencia de la línea base y de «producción intacta». Contenido (verificado con `git diff` antes del commit):
+  - `api/src/Nexora.Api/Nexora.Api.csproj:12-22`: `AWSSDK.S3` 4.1.4.3, `Microsoft.AspNetCore.*` y `Microsoft.EntityFrameworkCore.Design` 10.0.16 y `Microsoft.Bcl.Cryptography` 10.0.16 (nuevo);
+  - `Nexora.Api.Tests.csproj:12-19`: los valores de arriba;
+  - `dotnet-tools.json`: `dotnet-ef` 10.0.16;
+  - `api/Dockerfile`: SDK 10.0.405 y aspnet 10.0.16;
+  - con xUnit: 435 de 435 en verde y la misma lista de casos (tasks.md, T-02 y T-03).
+
+  Este plan no cambia ninguna de esas versiones: T-05 solo quita los cuatro paquetes de xUnit y añade los dos de TUnit.
 
 ## Hechos de TUnit y de la plataforma (comprobados al redactar)
 
@@ -111,8 +119,8 @@ Sin sección `sdk`: este plan no fija el SDK.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
-  <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.15" />
+  <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
+  <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.16" />
   <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
   <PackageReference Include="Testcontainers.Redis" Version="4.17.0" />
   <PackageReference Include="TUnit.Assertions" Version="1.91.0" />
@@ -120,7 +128,7 @@ Sin sección `sdk`: este plan no fija el SDK.
 </ItemGroup>
 ```
 
-Se elimina el `ItemGroup` de `<Using Include="Xunit" />`. TUnit aporta sus propios usings implícitos (`TUnit.Core` y las aserciones); se comprobó que `Assert.That` resuelve sin `using`.
+Los cuatro paquetes que se quedan conservan exactamente la versión del commit de referencia (10.0.16 y 4.17.0); si al implementar el csproj tiene una versión mayor, se mantiene la mayor y no se baja ninguna. Se elimina el `ItemGroup` de `<Using Include="Xunit" />`. TUnit aporta sus propios usings implícitos (`TUnit.Core` y las aserciones); se comprobó que `Assert.That` resuelve sin `using`.
 
 ### Soporte
 
@@ -182,13 +190,20 @@ En las clases sin fixture, solo se añade `[NotInParallel(nameof(<Clase>))]`, si
 - Con `[NotInParallel(nameof(<Clase>))]` en cada clase, sus casos van en serie, que es lo que exigen el estado compartido de la fábrica y `LiveKitRealTests`. Las clases distintas corren en paralelo, como las colecciones de xUnit.
 - El límite global de `ProcessorCount` reproduce el `maxParallelThreads` por defecto de xUnit. El de TUnit (2 × núcleos) duplicaría las fábricas y conexiones activas, y las esperas con tiempo límite (`HubProbe.WaitForAsync`, 10 s; `AssertNoneAsync`, 800 ms; `EventuallyAsync`, 8 s) serían más sensibles a la carga.
 - **Tandas para acotar las fábricas vivas.** xUnit termina una colección antes de empezar otra en el mismo hilo, así que hay como mucho unas N fábricas de clase vivas (N = núcleos). TUnit, en cambio, intercala las clases y mantiene vivas casi todas las fixtures durante casi toda la suite (ver «Vida de las fixtures `PerClass`»). Con 18 fixtures serían 18 hosts con sus servicios en segundo plano (presencia, reconciliaciones, outbox y limpieza) y hasta 144 conexiones. Bajar el límite no lo evita. Por eso las 18 clases con fixture llevan `[ParallelGroup(Tandas.Tn)]`:
-  - tandas de 4 clases como máximo (5 tandas: 4 + 4 + 4 + 4 + 2), así que hay como mucho 4 fábricas de clase vivas, más las que creen los casos en marcha. Por ejemplo, la tanda de `ValidationContractTests` llega a 5, porque esa clase crea una fábrica propia con reloj fijo (`ValidationContractTests.cs:855`). Al componer las tandas no hace falta separar esas clases: el límite que se mide es el de las fixtures (≤ 4), y el total se anota aparte;
+  - tandas de 4 clases como máximo (5 tandas: 4 + 4 + 4 + 4 + 2), así que hay como mucho 4 fábricas de clase vivas, más las que creen los casos en marcha. Cada caso crea como mucho una fábrica propia (`await using`) y los casos de una clase van en serie, así que cada clase suma como mucho una. Con la composición de T-03 (tasks.md), las clases con fixture que crean fábricas propias son:
+    - **T1:** `ValidationContractTests` (`ValidationContractTests.cs:855`, reloj fijo) y `MessageTests` (`MessageTests.cs:196,227,272`): pico 4 + 2 = 6;
+    - **T2:** `AccountTests` (`AccountTests.cs:467`), `HubTests` (`HubTests.cs:237`) y `VoiceTokenTests` (`VoiceTokenTests.cs:79-196`, siete casos): pico 4 + 3 = **7**, el máximo de la suite;
+    - **T3:** `AuthTests` (`AuthTests.cs:231,247,263,286`): pico 5;
+    - **T4:** ninguna (4); **T5:** ninguna (2).
+
+    Las de `ModerationTests.cs:447,472,495` pertenecen a `ModerationLiveKitFailureTests` (`:442`), sin fixture, y no cuentan para las tandas. Al componer las tandas no hace falta separar esas clases: el límite que se mide es el de las fixtures (≤ 4), y el total se anota aparte;
   - composición: las 18 clases se ordenan por la duración de la línea base (T-03), de mayor a menor, y se agrupan de 4 en 4 consecutivas. Cada tanda dura lo que su clase más lenta, y agrupar las lentas minimiza la suma;
   - las 14 clases sin fixture no llevan tanda: se ejecutan en su fase propia con el límite de `ProcessorCount`, y cada caso libera su fábrica con `await using`.
 - **Coste:** cada tanda es una barrera, así que la suite puede tardar más que con xUnit. Lo mide RNF-06.
 - **Decisión en T-07 y T-13, no después:**
   - En T-07, el piloto ya usa tandas. Con un contador temporal en `ApiFactory`, que se retira antes de cerrar el lote, se comprueba que las fixtures de una tanda se crean al empezarla y se liberan al terminarla. Por ejemplo, el contador puede distinguir por la pila de llamadas del constructor las fábricas que crea `ClassDataSource` de las que crean los casos. Si TUnit no se comporta como en el proyecto desechable, se para y se consulta al usuario con las alternativas de la «Contingencia».
-  - En T-13 se miden con el mismo contador las fábricas de clase vivas (≤ 4), el total de `ApiFactory` vivas (pico esperado: 5 en la tanda de `ValidationContractTests`; si es mayor, se explica qué casos lo causan) y la duración. Si la duración media supera 1,5 veces la de la línea base, se aplica la «Contingencia», con decisión del usuario.
+  - En T-13 se miden con el mismo contador las fábricas de clase vivas (≤ 4), el total de `ApiFactory` vivas durante las tandas (máximo posible: 7 en T2, 4 + 3; ver arriba; si es mayor, se explica qué casos lo causan) y la duración. Si la duración media supera 1,5 veces la de la línea base, se aplica la «Contingencia», con decisión del usuario.
+  - **Aviso para T-13 (no cambia los umbrales):** el `supervisor` estima que las tandas pueden hacer que la suite supere 1,5 veces la duración de xUnit y, por tanto, activar la «Contingencia». Es una estimación, no una medición: se decide con la duración real medida en T-13.
 - **Contingencia,** en orden de preferencia:
   0. El usuario aprobó las tandas de 4 (2026-12-11); la contingencia solo se usa si T-07 o T-13 la hacen necesaria, y sigue exigiendo su decisión.
   1. Tandas más grandes (6 clases: 3 tandas). Menos barreras y como mucho 6 fábricas.
@@ -225,6 +240,8 @@ Las de RF-05 y RF-06 de [specs.md](specs.md), más estas:
 
 ## 1. Incremento 1: línea base (sin cambios en `api/`)
 
+Este incremento no cambia `api/`. La actualización de paquetes e imágenes que hay en el árbol es una petición aparte del usuario y entra en el commit de referencia, no en este plan.
+
 - **T-01** Precondiciones y versiones:
   - el `supervisor` ha aprobado la T-03 del plan 003 y el usuario ha hecho el commit;
   - `git status` sin cambios en `api/tests`;
@@ -237,7 +254,7 @@ Las de RF-05 y RF-06 de [specs.md](specs.md), más estas:
 
 Lotes internos. Antes de empezar, el csproj lleva un `ItemGroup` temporal con `<Compile Remove="X.cs" />` para cada archivo de prueba aún no convertido, y se va vaciando lote a lote. El soporte se convierte en el primer lote. Al final de cada lote se ejecutan `dotnet build` y `dotnet test` sobre lo que compila. El incremento solo se cierra con el `ItemGroup` eliminado.
 
-- **T-05** Infraestructura: `global.json`, csproj (paquetes y exclusiones temporales) y `Support/TestExecution.cs` (límite y constantes de las tandas). Entre T-05 y T-06 el proyecto no compila; es esperado.
+- **T-05** Infraestructura: `global.json`, csproj (paquetes, sin bajar ninguna versión de las que se quedan, y exclusiones temporales) y `Support/TestExecution.cs` (límite y constantes de las tandas). Entre T-05 y T-06 el proyecto no compila; es esperado.
 - **T-06** Soporte: `ApiFactory`, `World`, `HubProbe` y `FixedTime` (nuevo). Las clases privadas duplicadas se borran en el lote de cada archivo (T-08 y T-09).
 - **T-07** Lote A (piloto): `PermissionTests`, `IsolationTests`, `EndpointMapTests` y `AvatarImagesTests`. Valida:
   - `WebApplicationFactory` con `PerClass` en un proyecto `Exe`;
@@ -338,15 +355,15 @@ Además:
   - `casos-tunit.txt` es igual a `casos-xunit.txt` tras normalizar (RF-07).
   - Tres ejecuciones en verde.
   - Cada clase con fixture lleva una `[ParallelGroup(Tandas.Tn)]`, ninguna tanda tiene más de 4 clases, ninguna clase sin fixture lleva tanda y el contador temporal ya no está en el código.
-  - `git diff --stat ddce952` sin `api/src`.
-- Incremento 3: `node .githooks/scan-leaks.mjs --all` limpio y `git diff --stat ddce952` dentro de RNF-01. El usuario confirma la CI tras el push.
+  - `git diff --stat <ref>` sin `api/src` (`<ref>`: el commit de referencia).
+- Incremento 3: `node .githooks/scan-leaks.mjs --all` limpio y `git diff --stat <ref>` dentro de RNF-01. El usuario confirma la CI tras el push.
 - Para trabajar con una clase concreta: `dotnet test api/Nexora.slnx --treenode-filter "/*/*/PermissionTests/*"`. La suite completa es obligatoria al cerrar cada lote y cada incremento.
 
 ## Orden de entrega
 
 | Incremento | Contenido | Tareas | Revisión |
 |---|---|---|---|
-| — | Precondición: incremento 1 del plan 003 aprobado y con commit (cumplida: `eed0350`; referencia del plan 004: `ddce952`) | — | — |
+| — | Precondición: incremento 1 del plan 003 aprobado y con commit (cumplida: `eed0350`). Referencia del plan 004: el commit `build(api): actualizar paquetes e imágenes de .NET a las últimas versiones estables` (lo hace el usuario; sustituye a `ddce952`) | — | — |
 | 1 | Línea base de xUnit (sin cambios en `api/`) | T-01 a T-04 | `supervisor` |
 | 2 | Migración completa a TUnit, por lotes internos | T-05 a T-14 | `supervisor` |
 | 3 | Documentación, regla de cobertura en AGENTS.md y comentario de CI | T-15 a T-19 | `supervisor` |
